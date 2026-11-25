@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bonusraders 登录 / 注册</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <div class="top-nav-menu">
+          <nav class="top-nav-primary">
+            <a class="top-nav-link" href="/">首页</a>
+            <a class="top-nav-link" href="/activities">公开活动</a>
+            <a class="top-nav-link" href="/activities/submit">投稿活动</a>
+            <a class="top-nav-link" href="/cards/new">添加我的卡</a>
+          </nav>
+          <nav class="top-nav-secondary">
+            <a class="top-nav-action" href="/account">我的账户</a>
+            <a id="nav-login-btn" class="top-nav-action primary active" href="/register">登录 / 注册</a>
+          </nav>
+        </div>
+      </div>
+    </header>
+
+    <main class="auth-shell">
+      <section class="hero-card split-hero">
+        <div class="auth-hero-copy">
+          <p class="eyebrow">Email Auth</p>
+          <h2>登录和注册都放在同一个入口里</h2>
+          <p class="muted">
+            如果你只是想快速回来继续看活动，直接发 magic link 就够了；如果你是第一次来，也可以走验证码激活完成建档。两条路径都能自然接到后续的加卡流程。
+          </p>
+        </div>
+        <aside class="hero-side-panel">
+          <p class="section-title">Which One</p>
+          <h3>怎么选更顺手</h3>
+          <div class="hero-step-list">
+            <div class="hero-step">
+              <strong>已有账户</strong>
+              <p>优先用 magic link，点邮件后就能直接回到刚才的页面继续看。</p>
+            </div>
+            <div class="hero-step">
+              <strong>第一次使用</strong>
+              <p>走验证码激活会更完整，后面账户资料和通知设置也更连贯。</p>
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <section class="auth-grid">
+        <article class="auth-panel">
+          <div class="auth-stepper">
+            <div id="step-email" class="auth-step active">
+              <p class="section-title">Step 1</p>
+              <strong>输入邮箱</strong>
+              <p>校验邮箱格式并发送验证码。</p>
+            </div>
+            <div id="step-code" class="auth-step">
+              <p class="section-title">Step 2</p>
+              <strong>确认验证码</strong>
+              <p>输入 6 位验证码完成账户激活。</p>
+            </div>
+            <div id="step-success" class="auth-step">
+              <p class="section-title">Step 3</p>
+              <strong>开始使用</strong>
+              <p>回到活动详情或继续添加卡片。</p>
+            </div>
+          </div>
+
+          <div class="auth-card-stack">
+            <section id="register-stage-email" class="auth-stage">
+              <div class="auth-title-row">
+                <div>
+                  <p class="section-title">Create Account</p>
+                  <h3>先输入常用邮箱</h3>
+                </div>
+                <span id="register-request-badge" class="badge badge-pending">待开始</span>
+              </div>
+              <form id="register-request-form" class="form-grid">
+                <label class="full-width">
+                  <span>邮箱地址 *</span>
+                  <input id="register-email-input" name="email" type="email" placeholder="you@example.com" required />
+                </label>
+                <div class="full-width helper-text">注册成功后，这个邮箱默认也会作为你的 push 联系方式。</div>
+                <div class="full-width form-actions">
+                  <button class="primary-button" type="submit">继续，发送验证码</button>
+                  <a class="ghost-button" href="/account">我已经有账户</a>
+                  <span id="register-request-message" class="inline-message"></span>
+                </div>
+              </form>
+              <div class="auth-inline-note">
+                <h4>为什么只先要邮箱？</h4>
+                <p>这样用户的决策负担最小，也更符合 GitHub、Notion 这类主流邮箱注册流程的第一步习惯。</p>
+              </div>
+            </section>
+
+            <section class="auth-stage">
+              <div class="auth-title-row">
+                <div>
+                  <p class="section-title">Quick Login</p>
+                  <h3>已有账户就直接发 magic link</h3>
+                </div>
+                <span id="magic-link-badge" class="badge badge-pending">更快</span>
+              </div>
+              <form id="magic-link-request-form" class="form-grid">
+                <label class="full-width">
+                  <span>邮箱地址 *</span>
+                  <input id="magic-link-email-input" name="email" type="email" placeholder="you@example.com" required />
+                </label>
+                <div class="full-width helper-text">如果你是从活动详情页过来的，邮件里的链接会把你带回刚才的页面。</div>
+                <div class="full-width form-actions">
+                  <button class="primary-button" type="submit">发送 magic link</button>
+                  <span id="magic-link-request-message" class="inline-message"></span>
+                </div>
+                <div class="full-width">
+                  <a id="magic-link-debug-link" class="text-link-button hidden" href="#">当前是本地调试模式，直接点击这个登录链接</a>
+                </div>
+              </form>
+            </section>
+
+            <section id="register-stage-code" class="auth-stage hidden">
+              <div class="auth-title-row">
+                <div>
+                  <p class="section-title">Verify Email</p>
+                  <h3>输入邮箱中的 6 位验证码</h3>
+                </div>
+                <span id="register-verify-badge" class="badge badge-ready">已发送</span>
+              </div>
+              <div class="auth-inline-note">
+                <h4>验证码已发送到 <span id="register-target-email">-</span></h4>
+                <p>验证码 10 分钟内有效。如果没收到，可以重新发送，或者返回修改邮箱地址。</p>
+              </div>
+              <form id="register-verify-form" class="form-grid">
+                <label class="full-width">
+                  <span>注册邮箱 *</span>
+                  <input id="register-verify-email-input" name="email" type="email" placeholder="you@example.com" required />
+                </label>
+                <div class="full-width auth-code-row">
+                  <label>
+                    <span>验证码 *</span>
+                    <input id="register-code-input" name="code" inputmode="numeric" maxlength="6" placeholder="输入 6 位验证码" required />
+                  </label>
+                  <button id="resend-register-code-btn" class="ghost-button" type="button">重新发送</button>
+                </div>
+                <div class="full-width auth-action-links">
+                  <button class="primary-button" type="submit">确认并激活账户</button>
+                  <button id="back-to-email-btn" class="text-link-button" type="button">返回修改邮箱</button>
+                  <button id="fill-last-email-btn" class="text-link-button" type="button">使用最近邮箱</button>
+                </div>
+                <div class="full-width">
+                  <span id="register-verify-message" class="inline-message"></span>
+                </div>
+              </form>
+            </section>
+
+            <section id="register-stage-success" class="auth-stage hidden">
+              <div class="auth-title-row">
+                <div>
+                  <p class="section-title">Done</p>
+                  <h3>账户已激活</h3>
+                </div>
+                <span class="badge badge-online">ACTIVE</span>
+              </div>
+              <div id="register-success-card" class="auth-success-card">
+                <h4>现在你可以查看活动细节，也可以继续添加卡片</h4>
+                <p>我们已经帮你把邮箱设成默认 push 联系方式，后续也可以在账户设置里修改。</p>
+                <div class="form-actions top-gap">
+                  <a id="go-next-link" class="primary-button" href="/cards/new">继续下一步</a>
+                  <a id="go-account-link" class="ghost-button" href="/account">进入账户设置</a>
+                </div>
+              </div>
+            </section>
+          </div>
+        </article>
+
+        <aside class="main-content">
+          <section class="auth-panel">
+            <div class="panel-header">
+              <div>
+                <p class="section-title">Help</p>
+                <h3>收不到邮件怎么办</h3>
+              </div>
+            </div>
+            <div class="hint-list">
+              <p>先检查垃圾邮件、推广邮件或订阅邮件分类。</p>
+              <p>确认邮箱没有拼写错误，特别是 `gmail.com`、`hotmail.com`、`icloud.com` 这类常见域名。</p>
+              <p>如果你是从活动详情页跳过来的，完成验证后我们会把你带回刚才的页面。</p>
+            </div>
+          </section>
+        </aside>
+      </section>
+    </main>
+
+    <script src="/static/admin-common.js?v=20260408h"></script>
+    <script src="/static/register.js?v=20260408h"></script>
+  </body>
+</html>

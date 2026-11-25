@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bonusraders 公开活动列表</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <div class="top-nav-menu">
+          <nav class="top-nav-primary">
+            <a class="top-nav-link" href="/">首页</a>
+            <a class="top-nav-link active" href="/activities">公开活动</a>
+            <a class="top-nav-link" href="/activities/submit">投稿活动</a>
+            <a class="top-nav-link" href="/cards/new">添加我的卡</a>
+          </nav>
+          <nav class="top-nav-secondary">
+            <a class="top-nav-action" href="/account">我的账户</a>
+            <a id="nav-login-btn" class="top-nav-action primary" href="/register">登录 / 注册</a>
+          </nav>
+        </div>
+      </div>
+    </header>
+
+    <main class="page-shell single-page-shell">
+      <section class="hero-card split-hero">
+        <div class="auth-hero-copy">
+          <p class="eyebrow">Public Activities</p>
+          <h2>这里是完整公开活动列表，适合集中筛选和翻页浏览</h2>
+          <p class="muted">和首页不同，这一页专门用来完整浏览当前已上线的活动。你可以按关键词、银行和卡组织持续缩小范围，再从详情页决定是否参与。</p>
+          <div class="hero-actions">
+            <a class="primary-button" href="/register">登录查看完整详情</a>
+            <a class="ghost-button" href="/">回首页看推荐入口</a>
+          </div>
+        </div>
+        <aside class="hero-side-panel">
+          <p class="section-title">Browse Mode</p>
+          <h3>这一页适合做什么</h3>
+          <div class="hero-step-list">
+            <div class="hero-step">
+              <strong>集中筛选</strong>
+              <p>直接按关键词、银行和卡组织持续收窄范围，比首页更适合目标明确时使用。</p>
+            </div>
+            <div class="hero-step">
+              <strong>逐页浏览</strong>
+              <p>翻页查看更多已上线活动，适合一次性扫一批机会，而不是只看精选推荐。</p>
+            </div>
+            <div class="hero-step">
+              <strong>从详情深入</strong>
+              <p>发现值得追的活动后，再进入详情页，看规则、步骤、风险提示和你的卡片适配情况。</p>
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <section class="auth-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-title">Public Activities</p>
+            <h3>公开活动列表</h3>
+          </div>
+        </div>
+        <p class="muted">这里展示当前已上线的活动。默认先看公开摘要，等你决定继续时，再登录去看完整参与条件、步骤和风险提示。</p>
+        <div class="public-activity-highlights">
+          <div class="highlight-card">
+            <span>浏览方式</span>
+            <strong>先看公开摘要</strong>
+            <p>不需要先登录，也能快速判断值不值得继续追。</p>
+          </div>
+          <div class="highlight-card">
+            <span>继续动作</span>
+            <strong>登录后看完整细节</strong>
+            <p>点进详情再登录，路径更短，也更符合真实用户习惯。</p>
+          </div>
+          <div class="highlight-card">
+            <span>个性化</span>
+            <strong>加卡后更好筛</strong>
+            <p>录入自己的卡以后，回到账户页或详情页会更容易判断适配度。</p>
+          </div>
+        </div>
+        <form id="public-activity-filter-form" class="filter-grid">
+          <input name="keyword" placeholder="关键词，例如 返现 / 汇丰" />
+          <input name="issuer_bank_code" placeholder="发卡行，例如 hsbc_cn" />
+          <input name="card_network_code" placeholder="卡组织编码，例如 visa" />
+          <div class="filter-actions">
+            <button class="primary-button" type="submit">筛选活动</button>
+            <button id="public-activity-clear-btn" class="ghost-button" type="button">清空</button>
+          </div>
+        </form>
+        <div id="public-activity-summary" class="list-summary"></div>
+        <div id="public-activity-filter-summary" class="list-summary"></div>
+        <div id="public-activity-list" class="activity-list"></div>
+        <div class="pagination-bar">
+          <button id="public-activity-prev-btn" class="ghost-button" type="button">上一页</button>
+          <span id="public-activity-page-indicator" class="page-indicator"></span>
+          <button id="public-activity-next-btn" class="ghost-button" type="button">下一页</button>
+        </div>
+      </section>
+
+      <section class="auth-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-title">Usage Notes</p>
+            <h3>使用说明</h3>
+          </div>
+        </div>
+        <div class="stacked-hints">
+          <p>1. 先浏览和筛选公开活动，确认有没有值得继续看的机会。</p>
+          <p>2. 点进活动详情后，未登录用户能先看公开摘要；登录后会自动看到完整规则、步骤和风险提示。</p>
+          <p>3. 想按自己的卡来挑活动时，再去“添加我的卡”，录完后从账户页或详情页继续回看。</p>
+          <p>4. 演示建议顺着“首页公开活动 -> 登录 -> 添加我的卡 -> 返回活动详情”这条路径走，最容易看出闭环。</p>
+        </div>
+      </section>
+    </main>
+
+    <script src="/static/admin-common.js?v=20260408e"></script>
+    <script src="/static/activity-list.js?v=20260408e"></script>
+  </body>
+</html>

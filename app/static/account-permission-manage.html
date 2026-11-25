@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>用户投稿权限管理</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/admin"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <nav class="top-nav-links">
+          <a href="/register">用户注册</a>
+          <a href="/account">账户设置</a>
+          <a href="/admin/activities/new">新增活动</a>
+          <a href="/admin/activities/manage">筛选与状态操作</a>
+          <a class="active" href="/admin/accounts/manage">用户投稿权限管理</a>
+          <a href="/admin/card-catalog/manage">卡字典管理</a>
+          <a href="/admin/user-cards/new">录入用户持卡信息</a>
+          <a href="/admin/user-cards/manage">查看并删除用户持卡</a>
+          <a href="/admin/user-cards/detail">查看当前选中卡片</a>
+        </nav>
+      </div>
+    </header>
+    <div class="page-shell single-page-shell">
+      <main class="main-content">
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Account Permission</p>
+              <h3>用户投稿权限管理</h3>
+            </div>
+            <button id="refresh-account-permission-btn" class="ghost-button" type="button">刷新</button>
+          </div>
+          <form id="account-permission-search-form" class="filter-grid">
+            <input name="keyword" placeholder="输入用户 ID 或邮箱" required />
+            <div class="filter-actions">
+              <button class="primary-button" type="submit">查询用户</button>
+              <button id="clear-account-permission-search-btn" class="ghost-button" type="button">清空</button>
+            </div>
+          </form>
+          <div id="account-permission-summary" class="list-summary">输入用户 ID 或邮箱后查询</div>
+          <div id="account-permission-list" class="activity-list"></div>
+          <div class="top-gap"><span id="account-permission-message" class="inline-message"></span></div>
+        </section>
+      </main>
+    </div>
+    <script src="/static/admin-common.js?v=20260409a"></script>
+    <script src="/static/account-permission-manage.js"></script>
+  </body>
+</html>

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bonusraders 管理员登录</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <main class="auth-shell">
+      <section class="auth-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-title">Admin Auth</p>
+            <h3>管理员登录</h3>
+          </div>
+        </div>
+        <form id="admin-login-form" class="form-grid">
+          <label class="full-width">
+            <span>邮箱</span>
+            <input id="admin-email-input" type="email" required />
+          </label>
+          <label class="full-width">
+            <span>密码</span>
+            <input id="admin-password-input" type="password" required />
+          </label>
+          <div class="full-width form-actions">
+            <button class="primary-button" type="submit">登录后台</button>
+            <span id="admin-login-message" class="inline-message"></span>
+          </div>
+        </form>
+      </section>
+    </main>
+    <script src="/static/admin-common.js?v=20260408e"></script>
+    <script src="/static/admin-login.js"></script>
+  </body>
+</html>

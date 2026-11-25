@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bonusraders 活动详情</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <div class="top-nav-menu">
+          <nav class="top-nav-primary">
+            <a class="top-nav-link" href="/">首页</a>
+            <a class="top-nav-link" href="/activities">公开活动</a>
+            <a class="top-nav-link" href="/activities/submit">投稿活动</a>
+            <a class="top-nav-link" href="/cards/new">添加我的卡</a>
+          </nav>
+          <nav class="top-nav-secondary">
+            <a class="top-nav-action" href="/account">我的账户</a>
+            <a id="nav-login-btn" class="top-nav-action primary" href="/register">登录 / 注册</a>
+          </nav>
+        </div>
+      </div>
+    </header>
+    <main class="detail-page-shell">
+      <section class="hero-card split-hero">
+        <div class="auth-hero-copy">
+          <p class="eyebrow">Bonusraders Activity</p>
+          <h2 id="public-title">活动详情</h2>
+          <p id="public-subtitle" class="muted">加载中...</p>
+          <div id="public-hero-summary" class="detail-hero-summary hidden">
+            <div class="detail-summary-item">
+              <span>适用卡限制</span>
+              <strong id="public-summary-card-rule">-</strong>
+            </div>
+            <div class="detail-summary-item">
+              <span>参与时间</span>
+              <strong id="public-summary-time">-</strong>
+            </div>
+            <div class="detail-summary-item">
+              <span>奖励说明</span>
+              <strong id="public-summary-reward">-</strong>
+            </div>
+          </div>
+        </div>
+        <aside class="hero-side-panel">
+          <p class="section-title">Access</p>
+          <h3>当前可见范围</h3>
+          <div id="public-badges" class="hero-badges"></div>
+          <p id="public-access-copy" class="muted top-gap">正在判断当前可见范围...</p>
+        </aside>
+      </section>
+
+      <section id="public-login-gate" class="panel detail-page-panel hidden">
+        <div class="panel-header">
+          <div>
+            <p class="section-title">Login Required</p>
+            <h3>登录后查看完整羊毛详情</h3>
+          </div>
+          <span class="badge badge-pending">未登录</span>
+        </div>
+        <div class="detail-gate-grid">
+          <div class="info-list">
+            <p class="muted">当前默认不强制登录，但完整活动细节、参与条件、步骤和风险提示只对已注册并激活的用户开放。</p>
+            <div class="detail-cta-row">
+              <a id="detail-register-link" class="primary-button" href="/register">去注册 / 登录</a>
+              <a id="detail-add-card-link" class="ghost-button" href="/cards/new">登录后去添加我的卡</a>
+            </div>
+            <div class="detail-secondary-actions">
+              <a class="text-link-button" href="/account">我已经有账户</a>
+              <a class="text-link-button" href="/activities">先回公开活动列表</a>
+            </div>
+            <p id="public-gate-message" class="inline-message">完成邮箱验证后，再返回这里查看完整内容。</p>
+          </div>
+          <div class="detail-gate-note">
+            <h4>登录后你会多看到什么</h4>
+            <div class="stacked-hints">
+              <p>完整参与条件和门槛，不再只是公开摘要。</p>
+              <p>更详细的参与步骤、奖励说明和风险提示。</p>
+              <p>如果你已经录入自己的卡，还能得到一个轻量适配判断。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="public-detail-panel" class="panel detail-page-panel hidden">
+        <div id="public-card-match-panel" class="auth-inline-note hidden">
+          <h4 id="public-card-match-title">看看你的卡是否适合</h4>
+          <p id="public-card-match-copy" class="muted">登录后我们会用你已录入的卡，帮你做一个轻量判断。</p>
+        </div>
+        <div class="detail-section-grid">
+          <section class="detail-section-card">
+            <div class="detail-section-head">
+              <p class="section-title">Overview</p>
+              <h3>基础概览</h3>
+            </div>
+            <div class="detail-grid compact-detail-grid">
+              <div>
+                <p class="detail-label">活动类型</p>
+                <p id="public-event-type" class="detail-value">-</p>
+              </div>
+              <div>
+                <p class="detail-label">来源信息</p>
+                <p id="public-source" class="detail-value">-</p>
+              </div>
+              <div class="full-width">
+                <p class="detail-label">活动内容</p>
+                <p id="public-content" class="detail-value">-</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="detail-section-card">
+            <div class="detail-section-head">
+              <p class="section-title">Rules</p>
+              <h3>规则与门槛</h3>
+            </div>
+            <div class="detail-grid compact-detail-grid">
+              <div>
+                <p class="detail-label">适用卡限制</p>
+                <p id="public-card-rule" class="detail-value">-</p>
+              </div>
+              <div>
+                <p class="detail-label">参与时间</p>
+                <p id="public-time" class="detail-value">-</p>
+              </div>
+              <div>
+                <p class="detail-label">参与条件</p>
+                <p id="public-condition" class="detail-value">-</p>
+              </div>
+              <div>
+                <p class="detail-label">奖励说明</p>
+                <p id="public-reward" class="detail-value">-</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="detail-section-card">
+            <div class="detail-section-head">
+              <p class="section-title">How To</p>
+              <h3>参与动作</h3>
+            </div>
+            <div class="detail-grid compact-detail-grid">
+              <div>
+                <p class="detail-label">参与步骤</p>
+                <p id="public-steps" class="detail-value">-</p>
+              </div>
+              <div>
+                <p class="detail-label">风险提示</p>
+                <p id="public-risk" class="detail-value">-</p>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="detail-image-wrap">
+          <img id="public-image" class="detail-image hidden" alt="活动图片" />
+        </div>
+        <div id="public-image-actions" class="detail-cta-row hidden">
+          <a id="public-image-preview-link" class="ghost-button" href="#" target="_blank" rel="noreferrer">预览原图</a>
+          <a id="public-image-download-link" class="primary-button" href="#" download>下载活动图片</a>
+        </div>
+        <p id="public-error" class="inline-message"></p>
+      </section>
+    </main>
+    <script src="/static/admin-common.js?v=20260408e"></script>
+    <script src="/static/activity-detail.js?v=20260408e"></script>
+  </body>
+  </html>

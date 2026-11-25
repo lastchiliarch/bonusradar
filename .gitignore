@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+.venv/
+uploads/
+.env
+.env.*
+!.env.example
+log/
+*.db
+
+# 运行时上传目录（由应用自动创建）
+storage/*
+!storage/.gitkeep
+
+# 本地数据库备份（包含真实数据）
+backups/
+
+# 本地工具配置
+.claude/settings.local.json
+.DS_Store

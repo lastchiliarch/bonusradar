@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bonusraders 管理导航</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/admin"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <nav class="top-nav-links">
+          <a href="/">首页</a>
+          <a href="/register">用户注册</a>
+          <a href="/account">账户设置</a>
+          <a href="/admin/activities/new">新增活动</a>
+          <a href="/admin/activities/manage">筛选与状态操作</a>
+          <a href="/admin/accounts/manage">用户投稿权限管理</a>
+          <a href="/admin/card-catalog/manage">卡字典管理</a>
+          <a href="/admin/user-cards/new">录入用户持卡信息</a>
+          <a href="/admin/user-cards/manage">查看并删除用户持卡</a>
+          <a href="/admin/user-cards/detail">查看当前选中卡片</a>
+        </nav>
+      </div>
+    </header>
+    <div class="page-shell single-page-shell nav-shell">
+      <main class="main-content">
+        <section class="hero-card">
+          <div>
+            <p class="eyebrow">Navigation</p>
+            <h2>顶部导航切换功能页</h2>
+            <p class="muted">页面入口已经拆开，顶部导航现在统一承接活动管理和用户卡管理的跳转。</p>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Quick Links</p>
+              <h3>快捷入口</h3>
+            </div>
+          </div>
+          <div id="admin-quick-links" class="quick-link-grid">
+            <a class="quick-link-card accent-card" href="/admin/accounts/manage">
+              <p class="quick-link-tag">投稿权限</p>
+              <h4>用户投稿权限</h4>
+              <p class="muted">给熟悉的朋友切换 `submit_only` 或 `direct_publish`，不放开管理员能力。</p>
+            </a>
+            <a class="quick-link-card" href="/admin/activities/new">
+              <p class="quick-link-tag">活动录入</p>
+              <h4>新增活动</h4>
+              <p class="muted">录入活动基础信息、图片和来源链接，继续走现有活动管理流程。</p>
+            </a>
+            <a class="quick-link-card" href="/admin/activities/manage">
+              <p class="quick-link-tag">活动管理</p>
+              <h4>筛选与状态操作</h4>
+              <p class="muted">筛选活动、核验有效性、上线下线，并查看当前状态。</p>
+            </a>
+            <a class="quick-link-card" href="/admin/card-catalog/manage">
+              <p class="quick-link-tag">归一化</p>
+              <h4>卡字典管理</h4>
+              <p class="muted">维护发卡行、卡产品和别名，让用户手动输入也能稳定匹配。</p>
+            </a>
+            <a class="quick-link-card" href="/admin/user-cards/manage">
+              <p class="quick-link-tag">用户卡</p>
+              <h4>查看并删除用户持卡</h4>
+              <p class="muted">按用户筛选持卡列表，快速处理录错或失效的持卡记录。</p>
+            </a>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">管理导航</p>
+              <h3>功能已拆分完成</h3>
+            </div>
+          </div>
+          <div class="info-list">
+            <p class="muted">`新增活动`：专注录入活动基础信息、图片和来源链接。</p>
+            <p class="muted">`筛选与状态操作`：筛选活动、查看详情、核验有效性并执行上线下线。</p>
+            <p class="muted">`用户投稿权限管理`：搜索普通用户并切换 `submit_only` / `direct_publish`。</p>
+            <p class="muted">`卡字典管理`：维护 canonical code、展示名称和别名，驱动活动与持卡归一化。</p>
+            <p class="muted">`录入用户持卡信息`：新建用户卡，也可承接编辑动作。</p>
+            <p class="muted">`查看并删除用户持卡`：按用户筛选持卡列表并执行删除。</p>
+            <p class="muted">`查看当前选中卡片`：按用户 ID 和卡片 ID 查看单张详情。</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>添加我的卡</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <div class="top-nav-menu">
+          <nav class="top-nav-primary">
+            <a class="top-nav-link" href="/">首页</a>
+            <a class="top-nav-link" href="/activities">公开活动</a>
+            <a class="top-nav-link" href="/activities/submit">投稿活动</a>
+            <a class="top-nav-link active" href="/cards/new">添加我的卡</a>
+          </nav>
+          <nav class="top-nav-secondary">
+            <a class="top-nav-action" href="/account">我的账户</a>
+            <a id="nav-login-btn" class="top-nav-action primary" href="/register">登录 / 注册</a>
+          </nav>
+        </div>
+      </div>
+    </header>
+
+    <main class="auth-shell">
+      <section class="hero-card">
+        <div class="auth-hero-copy">
+          <p class="eyebrow">My Cards</p>
+          <h2>添加我的卡</h2>
+          <p class="muted">登录后把自己常用的卡录入进来，后续筛活动和匹配规则都会更顺手。</p>
+        </div>
+        <div class="hero-badges">
+          <span id="self-card-user-badge" class="badge badge-pending">等待登录</span>
+        </div>
+      </section>
+
+      <section class="account-grid">
+        <article class="auth-panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Session</p>
+              <h3>当前登录用户</h3>
+            </div>
+          </div>
+          <div id="self-card-auth-ready" class="auth-inline-note hidden">
+            <h4 id="self-card-user-email">-</h4>
+            <p id="self-card-user-copy">当前会直接把新卡记到你的账户下，不需要再手输 user_id。</p>
+          </div>
+          <div id="self-card-auth-empty" class="auth-inline-note">
+            <h4>还没有登录态</h4>
+            <p>先去邮箱登录；如果你刚完成注册激活，这里也会自动识别最近一次保存到本地的账户。</p>
+            <div class="form-actions top-gap">
+              <a id="self-card-login-link" class="primary-button" href="/register">去登录 / 注册</a>
+              <a class="ghost-button" href="/account">我已经登录，去账户页确认</a>
+            </div>
+          </div>
+        </article>
+
+        <aside class="main-content">
+          <section class="auth-panel">
+            <div class="panel-header">
+              <div>
+                <p class="section-title">Card Form</p>
+                <h3>录入一张自己的卡</h3>
+              </div>
+            </div>
+            <form id="self-card-form" class="form-grid">
+              <label><span>发卡行 *</span><input id="self-card-bank-input" name="issuer_bank_code" placeholder="输入发卡行" required /></label>
+              <label><span>卡组织</span><select id="self-card-network-select" name="card_network_code"></select></label>
+              <label><span>卡产品 *</span><input id="self-card-product-input" name="card_product_code" placeholder="输入卡产品" required /></label>
+              <label><span>卡等级</span><select id="self-card-level-select" name="card_level_code"></select></label>
+              <label><span>卡种</span><select id="self-card-type-select" name="card_type_code"></select></label>
+              <label><span>国家</span><input name="country_code" placeholder="CN" /></label>
+              <label><span>地区</span><input name="region_code" placeholder="SH" /></label>
+              <label><span>别名</span><input name="alias" placeholder="常用海淘卡" /></label>
+              <div class="full-width form-actions">
+                <button id="self-card-submit-btn" class="primary-button" type="submit">保存我的卡</button>
+                <button id="self-card-reset-btn" class="ghost-button" type="button">清空表单</button>
+                <span id="self-card-form-message" class="inline-message"></span>
+              </div>
+            </form>
+            <div id="self-card-success" class="auth-success-card top-gap hidden">
+              <h4>卡片已保存</h4>
+              <p id="self-card-success-copy">你可以继续添加下一张，或者回到账户页继续配置。</p>
+            <div class="form-actions top-gap">
+              <a class="ghost-button" href="/account">返回账户设置</a>
+              <a id="self-card-activity-link" class="primary-button" href="/admin/activities/manage">去筛相关活动</a>
+              <a id="self-card-return-link" class="ghost-button hidden" href="/">返回刚才页面</a>
+            </div>
+          </div>
+          </section>
+        </aside>
+      </section>
+    </main>
+
+    <script src="/static/admin-common.js?v=20260408e"></script>
+    <script src="/static/user-card-self-service.js?v=20260408e"></script>
+  </body>
+</html>

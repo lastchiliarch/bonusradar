@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>筛选与状态操作</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/admin"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <nav class="top-nav-links">
+          <a href="/">首页</a>
+          <a href="/register">用户注册</a>
+          <a href="/account">账户设置</a>
+          <a href="/admin/activities/new">新增活动</a>
+          <a class="active" href="/admin/activities/manage">筛选与状态操作</a>
+          <a href="/admin/accounts/manage">用户投稿权限管理</a>
+          <a href="/admin/card-catalog/manage">卡字典管理</a>
+          <a href="/admin/user-cards/new">录入用户持卡信息</a>
+          <a href="/admin/user-cards/manage">查看并删除用户持卡</a>
+          <a href="/admin/user-cards/detail">查看当前选中卡片</a>
+        </nav>
+      </div>
+    </header>
+    <div class="page-shell single-page-shell">
+      <main class="main-content">
+        <section class="grid">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <p class="section-title">活动</p>
+                <h3>筛选与状态操作</h3>
+              </div>
+              <button id="refresh-list-btn" class="ghost-button" type="button">刷新</button>
+            </div>
+            <form id="filter-form" class="filter-grid">
+              <input name="keyword" placeholder="关键词搜索" />
+              <input name="activity_type" placeholder="活动归属类型，例如 bank" />
+              <input name="issuer_bank_code" placeholder="发卡行" />
+              <input name="card_network_code" placeholder="卡组织编码" />
+              <input name="event_type_code" placeholder="事件类型" />
+              <select name="lifecycle_status">
+                <option value="">全部生命周期</option>
+                <option value="110">待核验</option>
+                <option value="120">待上线</option>
+                <option value="130">已上线</option>
+                <option value="140">已下线</option>
+                <option value="150">无效</option>
+              </select>
+              <select name="verification_status">
+                <option value="">全部核验状态</option>
+                <option value="10">待核验</option>
+                <option value="20">已通过</option>
+                <option value="30">已驳回</option>
+              </select>
+              <input name="created_by" placeholder="录入人" />
+              <select name="page_size">
+                <option value="10">每页 10 条</option>
+                <option value="20" selected>每页 20 条</option>
+                <option value="50">每页 50 条</option>
+              </select>
+              <div class="filter-actions">
+                <button class="primary-button" type="submit">应用筛选</button>
+                <button id="clear-filter-btn" class="ghost-button" type="button">清空</button>
+              </div>
+            </form>
+            <div id="list-summary" class="list-summary"></div>
+            <div id="filter-summary" class="list-summary"></div>
+            <div id="activity-list" class="activity-list"></div>
+            <div class="pagination-bar">
+              <button id="prev-page-btn" class="ghost-button" type="button">上一页</button>
+              <span id="page-indicator" class="page-indicator"></span>
+              <button id="next-page-btn" class="ghost-button" type="button">下一页</button>
+            </div>
+          </div>
+          <section class="panel detail-panel">
+            <div class="panel-header">
+              <div>
+                <p class="section-title">活动详情</p>
+                <h3>详情与审核操作</h3>
+              </div>
+            </div>
+            <div id="empty-detail" class="empty-state">从左侧列表选择一条活动，这里会显示详情和操作面板。</div>
+            <div id="activity-detail" class="detail-content hidden">
+              <div class="detail-header">
+                <div>
+                  <h3 id="detail-title">-</h3>
+                  <p id="detail-subtitle" class="muted">-</p>
+                </div>
+                <div id="detail-badges" class="detail-badges"></div>
+              </div>
+              <div class="detail-grid">
+                <div><p class="detail-label">来源</p><p id="detail-source" class="detail-value">-</p></div>
+                <div><p class="detail-label">卡限制</p><p id="detail-card-rule" class="detail-value">-</p></div>
+                <div><p class="detail-label">时间范围</p><p id="detail-time" class="detail-value">-</p></div>
+                <div><p class="detail-label">参与条件</p><p id="detail-condition" class="detail-value">-</p></div>
+                <div><p class="detail-label">奖励说明</p><p id="detail-reward" class="detail-value">-</p></div>
+                <div><p class="detail-label">参与步骤</p><p id="detail-steps" class="detail-value">-</p></div>
+                <div><p class="detail-label">风险提示</p><p id="detail-risk" class="detail-value">-</p></div>
+              </div>
+              <div class="detail-image-wrap">
+                <img id="detail-image" class="detail-image hidden" alt="活动图片" />
+              </div>
+              <form id="review-form" class="review-grid">
+                <input name="reviewed_by" placeholder="核验人，例如 admin_reviewer" required />
+                <input name="review_note" placeholder="核验备注" required />
+                <div class="review-actions">
+                  <button data-action="valid" class="success-button" type="submit">核验有效</button>
+                  <button data-action="invalid" class="danger-button" type="button">标记无效</button>
+                </div>
+              </form>
+              <div class="operator-row">
+                <input id="operator-user-id" placeholder="操作人，例如 admin_ops" />
+                <input id="offline-reason" placeholder="下线原因，例如 名额用尽" />
+              </div>
+              <div class="detail-actions">
+                <button id="publish-btn" class="primary-button" type="button">设置上线</button>
+                <button id="offline-btn" class="ghost-button" type="button">下线活动</button>
+                <button id="dispatch-push-btn" class="ghost-button" type="button">发送推送</button>
+                <button id="reload-detail-btn" class="ghost-button" type="button">刷新详情</button>
+              </div>
+              <div id="detail-message" class="inline-message"></div>
+            </div>
+          </section>
+        </section>
+      </main>
+    </div>
+    <script src="/static/admin-common.js?v=20260408e"></script>
+    <script src="/static/activity-manage.js?v=20260408e"></script>
+  </body>
+</html>

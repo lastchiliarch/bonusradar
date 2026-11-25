@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bonusraders 首页</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <div class="top-nav-menu">
+          <nav class="top-nav-primary">
+            <a class="top-nav-link active" href="/">首页</a>
+            <a class="top-nav-link" href="/activities">公开活动</a>
+            <a class="top-nav-link" href="/activities/submit">投稿活动</a>
+            <a class="top-nav-link" href="/cards/new">添加我的卡</a>
+          </nav>
+          <nav class="top-nav-secondary">
+            <a class="top-nav-action" href="/account">我的账户</a>
+            <a id="nav-login-btn" class="top-nav-action primary" href="/register">登录 / 注册</a>
+          </nav>
+        </div>
+      </div>
+    </header>
+
+    <main class="page-shell single-page-shell">
+      <section class="hero-card split-hero">
+        <div class="auth-hero-copy">
+          <p class="eyebrow">Bonusraders Home</p>
+          <h2 id="home-hero-title">先看值得追的活动，再决定下一步动作</h2>
+          <p id="home-hero-copy" class="muted">正在读取你的当前状态...</p>
+          <div id="home-hero-actions" class="hero-actions"></div>
+        </div>
+        <aside class="hero-side-panel">
+          <p class="section-title">Your Status</p>
+          <h3 id="home-status-title">正在识别当前身份</h3>
+          <div id="home-status-chips" class="hero-badges"></div>
+          <div id="home-status-list" class="hero-step-list"></div>
+        </aside>
+      </section>
+
+      <section class="auth-panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-title">Next Actions</p>
+            <h3 id="home-next-title">推荐下一步</h3>
+          </div>
+        </div>
+        <div id="home-next-grid" class="public-activity-highlights"></div>
+      </section>
+
+      <section class="account-grid">
+        <article class="auth-panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Recommended</p>
+              <h3 id="home-recommend-title">值得先看的活动</h3>
+            </div>
+            <a class="ghost-button" href="/activities">查看全部活动</a>
+          </div>
+          <p id="home-recommend-copy" class="muted">先看几条精选活动，确认值得追再继续深入。</p>
+          <div id="home-recommend-list" class="activity-list top-gap"></div>
+        </article>
+
+        <article class="auth-panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Personal Space</p>
+              <h3 id="home-personal-title">你的个人进度</h3>
+            </div>
+          </div>
+          <p id="home-personal-copy" class="muted">登录后，这里会显示和你更相关的动作与匹配活动。</p>
+          <div id="home-personal-summary" class="status-grid top-gap"></div>
+          <div id="home-personal-list" class="activity-list top-gap"></div>
+        </article>
+      </section>
+    </main>
+
+    <script src="/static/admin-common.js?v=20260408e"></script>
+    <script src="/static/home.js?v=20260408e"></script>
+  </body>
+</html>

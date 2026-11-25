@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>卡字典管理</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/admin"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <nav class="top-nav-links">
+          <a href="/register">用户注册</a>
+          <a href="/account">账户设置</a>
+          <a href="/admin/activities/new">新增活动</a>
+          <a href="/admin/activities/manage">筛选与状态操作</a>
+          <a href="/admin/accounts/manage">用户投稿权限管理</a>
+          <a class="active" href="/admin/card-catalog/manage">卡字典管理</a>
+          <a href="/admin/user-cards/new">录入用户持卡信息</a>
+          <a href="/admin/user-cards/manage">查看并删除用户持卡</a>
+          <a href="/admin/user-cards/detail">查看当前选中卡片</a>
+        </nav>
+      </div>
+    </header>
+    <div class="page-shell single-page-shell">
+      <main class="main-content">
+        <section class="hero-card">
+          <div>
+            <p class="eyebrow">Card Catalog</p>
+            <h2>卡字典管理</h2>
+            <p class="muted">维护 canonical code、展示名称和别名。用户手动输入命中别名后，会归一化成标准 code 再参与匹配。</p>
+          </div>
+          <button id="refresh-card-catalog-btn" class="ghost-button" type="button">刷新字典</button>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Create / Update</p>
+              <h3>维护发卡行和卡产品</h3>
+            </div>
+          </div>
+          <div class="form-grid">
+            <form id="card-issuer-form" class="activity-card user-card-item">
+              <p class="activity-card-kicker">Issuer</p>
+              <h4>发卡行</h4>
+              <label><span>标准 code *</span><input name="code" placeholder="digital_hk" required /></label>
+              <label><span>展示名称 *</span><input name="display_name" placeholder="数码银行香港" required /></label>
+              <div class="form-actions top-gap">
+                <button class="primary-button" type="submit">保存发卡行</button>
+              </div>
+            </form>
+
+            <form id="card-product-form" class="activity-card user-card-item">
+              <p class="activity-card-kicker">Product</p>
+              <h4>卡产品</h4>
+              <label><span>标准 code *</span><input name="code" placeholder="digital_premium" required /></label>
+              <label><span>发卡行 code *</span><input name="issuer_code" placeholder="digital_hk" required /></label>
+              <label><span>展示名称 *</span><input name="display_name" placeholder="数码 Premium 信用卡" required /></label>
+              <label><span>卡组织 code</span><input name="network_code" placeholder="visa" /></label>
+              <label><span>发卡国家</span><input name="country_code" placeholder="HK" maxlength="2" /></label>
+              <label><span>发卡地区</span><input name="region_code" placeholder="HK" maxlength="8" /></label>
+              <label><span>卡等级 code</span><input name="card_level_code" placeholder="signature" /></label>
+              <label><span>卡种 code</span><input name="card_type_code" placeholder="credit" /></label>
+              <div class="form-actions top-gap">
+                <button class="primary-button" type="submit">保存卡产品</button>
+              </div>
+            </form>
+          </div>
+          <div class="top-gap"><span id="card-catalog-save-message" class="inline-message"></span></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Alias</p>
+              <h3>添加别名</h3>
+            </div>
+          </div>
+          <form id="card-alias-form" class="form-grid">
+            <label>
+              <span>目标类型 *</span>
+              <select name="target_type" required>
+                <option value="issuer">发卡行</option>
+                <option value="product">卡产品</option>
+                <option value="network">卡组织</option>
+              </select>
+            </label>
+            <label><span>目标 code *</span><input name="target_code" placeholder="digital_premium" required /></label>
+            <label class="full-width"><span>别名 *</span><input name="alias_text" placeholder="数码 Premium / Digital Premium" required /></label>
+            <div class="form-actions full-width">
+              <button class="primary-button" type="submit">保存别名</button>
+            </div>
+          </form>
+          <div class="top-gap"><span id="card-alias-message" class="inline-message"></span></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Current Catalog</p>
+              <h3>当前字典</h3>
+            </div>
+            <div id="card-catalog-summary" class="list-summary">加载中</div>
+          </div>
+          <div class="form-grid">
+            <div>
+              <h4>发卡行</h4>
+              <div id="card-issuer-list" class="activity-list"></div>
+            </div>
+            <div>
+              <h4>卡产品</h4>
+              <div id="card-product-list" class="activity-list"></div>
+            </div>
+          </div>
+          <div class="top-gap">
+            <h4>别名</h4>
+            <div id="card-alias-list" class="activity-list"></div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Candidates</p>
+              <h3>待处理候选</h3>
+              <p class="muted">用户或活动录入中未命中 alias 的输入会出现在这里，可归并到已有标准 code，或先忽略。</p>
+            </div>
+            <span id="card-candidate-summary" class="list-summary">加载中</span>
+          </div>
+          <div class="top-gap"><span id="card-candidate-message" class="inline-message"></span></div>
+          <div id="card-candidate-list" class="activity-list"></div>
+        </section>
+      </main>
+    </div>
+    <script src="/static/admin-common.js?v=20260409a"></script>
+    <script src="/static/card-catalog-manage.js?v=20260410a"></script>
+  </body>
+</html>

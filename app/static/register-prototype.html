@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bonusraders 用户注册原型</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+    <style>
+      .prototype-shell {
+        max-width: 1320px;
+        margin: 0 auto;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+
+      .journey-strip,
+      .note-grid,
+      .prototype-grid,
+      .settings-grid,
+      .mobile-grid {
+        display: grid;
+        gap: 18px;
+      }
+
+      .journey-strip {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      .prototype-grid,
+      .settings-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .note-grid,
+      .mobile-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+
+      .journey-card,
+      .note-card,
+      .phone-frame {
+        background: rgba(255, 255, 255, 0.7);
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        padding: 18px;
+      }
+
+      .journey-card strong,
+      .note-card strong {
+        display: block;
+        margin-bottom: 8px;
+      }
+
+      .kpi-row,
+      .micro-actions,
+      .stack-list {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .kpi-pill {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 999px;
+        padding: 8px 12px;
+        background: rgba(255, 255, 255, 0.76);
+        border: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .status-card {
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        padding: 16px;
+        background: rgba(255, 255, 255, 0.58);
+      }
+
+      .status-card h4,
+      .journey-card h4,
+      .phone-frame h4 {
+        margin: 0 0 8px;
+      }
+
+      .status-card p,
+      .journey-card p,
+      .note-card p,
+      .phone-frame p {
+        margin: 0;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+
+      .helper-text {
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .field-cluster {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .field-inline {
+        display: grid;
+        grid-template-columns: 1fr 160px;
+        gap: 12px;
+        align-items: end;
+      }
+
+      .divider-line {
+        height: 1px;
+        background: var(--line);
+        margin: 6px 0 2px;
+      }
+
+      .phone-frame {
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 241, 232, 0.9));
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+      }
+
+      .phone-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 14px;
+      }
+
+      .phone-screen {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .phone-block {
+        background: rgba(255, 255, 255, 0.82);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 14px;
+      }
+
+      .phone-block strong {
+        display: block;
+        margin-bottom: 6px;
+      }
+
+      .danger-copy {
+        color: var(--danger);
+      }
+
+      @media (max-width: 1000px) {
+        .journey-strip,
+        .prototype-grid,
+        .settings-grid,
+        .note-grid,
+        .mobile-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .field-inline {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/admin"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <nav class="top-nav-links">
+          <a class="active" href="/static/register-prototype.html">注册原型</a>
+          <a href="/admin/user-cards/new">用户卡录入</a>
+          <a href="/admin/activities/manage">活动管理</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="prototype-shell">
+      <section class="hero-card">
+        <div>
+          <p class="eyebrow">Auth Prototype</p>
+          <h2>用户注册与账户设置原型</h2>
+          <p class="muted">
+            这版原型把注册主链路拆成 4 个关键状态：输入邮箱、验证码确认、注册成功后开通加卡权限、账户设置里的改邮箱与关闭账户。
+          </p>
+          <div class="kpi-row top-gap">
+            <span class="kpi-pill">邮箱校验 + typo 提示</span>
+            <span class="kpi-pill">验证码 10 分钟有效</span>
+            <span class="kpi-pill">未激活前不可添加卡</span>
+            <span class="kpi-pill">支持改邮箱 / 关闭账户</span>
+          </div>
+        </div>
+        <div class="hero-badges">
+          <span class="badge badge-online">Prototype v1</span>
+          <span class="badge badge-ready">Fake Sender Friendly</span>
+        </div>
+      </section>
+
+      <section class="journey-strip">
+        <article class="journey-card">
+          <p class="section-title">Step 1</p>
+          <h4>输入邮箱</h4>
+          <p>实时校验格式和常见域名误拼写，注册按钮前置禁用条件。</p>
+        </article>
+        <article class="journey-card">
+          <p class="section-title">Step 2</p>
+          <h4>验证邮箱</h4>
+          <p>输入 6 位验证码，支持重发、倒计时、错误反馈和邮箱更换。</p>
+        </article>
+        <article class="journey-card">
+          <p class="section-title">Step 3</p>
+          <h4>激活账户</h4>
+          <p>注册成功后开放加卡入口，同时把邮箱设为默认 push 联系方式。</p>
+        </article>
+        <article class="journey-card">
+          <p class="section-title">Step 4</p>
+          <h4>账户设置</h4>
+          <p>支持修改邮箱、开关通知、关闭账户与彻底注销入口。</p>
+        </article>
+      </section>
+
+      <section class="prototype-grid">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Screen A</p>
+              <h3>注册页</h3>
+            </div>
+            <span class="badge badge-pending">待验证</span>
+          </div>
+          <form class="form-grid">
+            <label class="full-width">
+              <span>邮箱地址 *</span>
+              <input type="email" value="hello@gamil.com" />
+            </label>
+            <div class="full-width helper-text">建议提示：你是不是想输入 <strong>hello@gmail.com</strong>？</div>
+            <label class="full-width">
+              <span>邮箱用途说明</span>
+              <input value="注册成功后将作为验证码接收与 push 联系方式" disabled />
+            </label>
+            <div class="full-width form-actions">
+              <button class="primary-button" type="button">发送验证码</button>
+              <button class="ghost-button" type="button">已有验证码</button>
+              <span class="inline-message">主按钮默认文案要清晰，不建议只写“下一步”。</span>
+            </div>
+          </form>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Screen B</p>
+              <h3>邮箱验证页</h3>
+            </div>
+            <span class="badge badge-ready">验证码已发送</span>
+          </div>
+          <div class="field-cluster">
+            <div class="status-card">
+              <h4>验证码已发送至 b***@qq.com</h4>
+              <p>输入 6 位验证码完成激活。验证码 10 分钟内有效，连续输错过多需要重新申请。</p>
+            </div>
+            <div class="field-inline">
+              <label>
+                <span>验证码 *</span>
+                <input value="935900" />
+              </label>
+              <button class="ghost-button" type="button">58 秒后可重发</button>
+            </div>
+            <div class="micro-actions">
+              <button class="primary-button" type="button">确认注册</button>
+              <button class="ghost-button" type="button">更换邮箱</button>
+            </div>
+            <p class="helper-text">错误态示例：验证码错误，请检查后重试。若未收到，请查看垃圾箱或重新发送。</p>
+          </div>
+        </article>
+      </section>
+
+      <section class="prototype-grid">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Screen C</p>
+              <h3>注册成功页</h3>
+            </div>
+            <span class="badge badge-online">ACTIVE</span>
+          </div>
+          <div class="info-list">
+            <div class="status-card">
+              <h4>欢迎使用 Bonusraders</h4>
+              <p>你的账户已经激活，现在可以继续添加持卡信息，获取匹配活动和消息通知。</p>
+            </div>
+            <div class="stack-list">
+              <span class="badge badge-ready">邮箱已验证</span>
+              <span class="badge badge-online">可添加卡</span>
+              <span class="badge badge-offline">Push 联系方式: 已开启</span>
+            </div>
+            <div class="form-actions">
+              <button class="primary-button" type="button">立即添加第一张卡</button>
+              <button class="ghost-button" type="button">稍后再说</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Rule Gate</p>
+              <h3>加卡权限提示</h3>
+            </div>
+          </div>
+          <div class="info-list">
+            <div class="status-card">
+              <h4>未注册 / 未激活</h4>
+              <p>CTA 显示为“先完成邮箱验证”，点击后跳转到验证码确认页。</p>
+            </div>
+            <div class="status-card">
+              <h4>已激活</h4>
+              <p>CTA 显示为“添加卡片”，直接进入录卡流程。</p>
+            </div>
+            <div class="status-card">
+              <h4>已关闭账户</h4>
+              <p>提示账户已停用，支持重新激活或联系支持；所有加卡入口禁用。</p>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="settings-grid">
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Screen D</p>
+              <h3>账户设置</h3>
+            </div>
+            <span class="badge badge-online">个人中心</span>
+          </div>
+          <div class="info-list">
+            <div class="status-card">
+              <h4>已验证邮箱</h4>
+              <p>no-reply@mail.ficance.com 只是发件地址示例，用户实际看到的是自己的注册邮箱。</p>
+            </div>
+            <div class="status-card">
+              <h4>Push 联系方式</h4>
+              <p>默认跟随已验证邮箱，提供开关说明和“关闭后将不再接收提醒”的明确提示。</p>
+            </div>
+            <div class="micro-actions">
+              <button class="ghost-button" type="button">修改邮箱</button>
+              <button class="ghost-button" type="button">管理通知</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Danger Zone</p>
+              <h3>关闭与注销账户</h3>
+            </div>
+            <span class="badge badge-invalid">高风险操作</span>
+          </div>
+          <div class="info-list">
+            <div class="status-card">
+              <h4>关闭账户</h4>
+              <p>进入停用状态，禁止继续添加卡片，保留后续恢复能力。</p>
+            </div>
+            <div class="status-card">
+              <h4>彻底注销</h4>
+              <p class="danger-copy">需要二次确认文案，明确说明数据删除或不可恢复的后果。</p>
+            </div>
+            <div class="form-actions">
+              <button class="ghost-button" type="button">暂时关闭账户</button>
+              <button class="danger-button" type="button">申请彻底注销</button>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <p class="section-title">Mobile Sketch</p>
+            <h3>移动端关键折叠方式</h3>
+          </div>
+        </div>
+        <div class="mobile-grid">
+          <article class="phone-frame">
+            <div class="phone-header">
+              <h4>注册</h4>
+              <span class="badge badge-pending">01</span>
+            </div>
+            <div class="phone-screen">
+              <div class="phone-block">
+                <strong>邮箱输入框</strong>
+                <p>下方直接显示 typo 提示，不额外弹窗。</p>
+              </div>
+              <div class="phone-block">
+                <strong>发送验证码按钮</strong>
+                <p>固定在主内容区下方，避免用户滚动找按钮。</p>
+              </div>
+            </div>
+          </article>
+          <article class="phone-frame">
+            <div class="phone-header">
+              <h4>验证</h4>
+              <span class="badge badge-ready">02</span>
+            </div>
+            <div class="phone-screen">
+              <div class="phone-block">
+                <strong>验证码输入</strong>
+                <p>采用单输入框更快落地，后期再决定是否做 6 格组件。</p>
+              </div>
+              <div class="phone-block">
+                <strong>重发倒计时</strong>
+                <p>和“更换邮箱”并列，不隐藏关键逃生口。</p>
+              </div>
+            </div>
+          </article>
+          <article class="phone-frame">
+            <div class="phone-header">
+              <h4>账户设置</h4>
+              <span class="badge badge-online">03</span>
+            </div>
+            <div class="phone-screen">
+              <div class="phone-block">
+                <strong>邮箱与通知</strong>
+                <p>作为一个卡片分组展示，减少设置项噪音。</p>
+              </div>
+              <div class="phone-block">
+                <strong>危险操作区</strong>
+                <p>单独置底，和常规设置明显分隔。</p>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="note-grid">
+        <article class="note-card">
+          <strong>交互重点</strong>
+          <p>注册页优先降低输错邮箱的概率，验证码页优先降低“收不到邮件”的焦虑。</p>
+        </article>
+        <article class="note-card">
+          <strong>文案重点</strong>
+          <p>所有关键按钮都用结果导向文案，例如“发送验证码”“确认注册”“立即添加第一张卡”。</p>
+        </article>
+        <article class="note-card">
+          <strong>实现重点</strong>
+          <p>前端先接 fake sender 的联调环境，真实 Resend 作为发布前联调项，不影响页面开发节奏。</p>
+        </article>
+      </section>
+    </main>
+  </body>
+</html>

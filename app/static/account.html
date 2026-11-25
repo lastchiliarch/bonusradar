@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bonusraders 账户设置</title>
+    <link rel="stylesheet" href="/static/admin.css" />
+  </head>
+  <body>
+    <header class="top-nav">
+      <div class="top-nav-inner">
+        <a class="top-nav-brand" href="/"><span class="top-nav-mark">BR</span><span class="top-nav-name">Bonusraders</span></a>
+        <div class="top-nav-menu">
+          <nav class="top-nav-primary">
+            <a class="top-nav-link" href="/">首页</a>
+            <a class="top-nav-link" href="/activities">公开活动</a>
+            <a class="top-nav-link" href="/activities/submit">投稿活动</a>
+            <a class="top-nav-link" href="/cards/new">添加我的卡</a>
+          </nav>
+          <nav class="top-nav-secondary">
+            <a class="top-nav-action active" href="/account">我的账户</a>
+            <a id="nav-login-btn" class="top-nav-action primary" href="/register">登录 / 注册</a>
+          </nav>
+        </div>
+      </div>
+    </header>
+
+    <main class="auth-shell">
+      <section class="hero-card split-hero">
+        <div class="auth-hero-copy">
+          <p class="eyebrow">Account</p>
+          <h2>在这里管理账户、卡片和下一步去向</h2>
+          <p class="muted">
+            账户页不只是设置中心，也承接“登录后下一步做什么”。加载资料后，你可以继续去加卡、回看公开活动，或者调整通知和邮箱。
+          </p>
+        </div>
+        <div class="hero-badges">
+          <span id="account-status-badge" class="badge badge-offline">未加载</span>
+          <button id="logout-account-btn" class="ghost-button" type="button">退出登录</button>
+        </div>
+      </section>
+
+      <section class="account-grid">
+        <article class="auth-panel">
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Profile</p>
+              <h3>加载账户资料</h3>
+            </div>
+          </div>
+          <form id="account-profile-form" class="form-grid">
+            <label class="full-width">
+              <span>用户 UID *</span>
+              <input id="account-user-id-input" name="user_id" placeholder="user_xxx" required />
+            </label>
+            <div class="full-width form-actions">
+              <button class="primary-button" type="submit">加载资料</button>
+              <button id="use-session-user-btn" class="ghost-button" type="button">使用最近注册用户</button>
+              <span id="account-profile-message" class="inline-message"></span>
+            </div>
+          </form>
+
+          <div class="divider"></div>
+
+          <div class="key-value-grid">
+            <div class="key-value-card">
+              <span>当前邮箱</span>
+              <div id="account-email-value">-</div>
+            </div>
+            <div class="key-value-card">
+              <span>待确认新邮箱</span>
+              <div id="account-pending-email-value">-</div>
+            </div>
+            <div class="key-value-card">
+              <span>邮箱验证状态</span>
+              <div id="account-email-verified-value">-</div>
+            </div>
+            <div class="key-value-card">
+              <span>Push 联系方式</span>
+              <div id="account-push-value">-</div>
+            </div>
+          </div>
+
+          <div id="account-active-card" class="auth-success-card top-gap hidden">
+            <h4>账户可正常添加卡片</h4>
+            <p>当前账户处于可用状态，可以继续前往卡片录入页面。</p>
+            <div class="form-actions top-gap">
+              <a id="account-add-card-link" class="primary-button" href="/cards/new">去添加卡片</a>
+              <a id="account-filter-activity-link" class="ghost-button" href="/activities">去看公开活动</a>
+            </div>
+          </div>
+
+          <div id="account-activity-summary" class="auth-inline-note top-gap">
+            <h4>接下来去看看公开活动</h4>
+            <p id="account-activity-summary-copy">加载账户后，这里会根据你录入的卡片数量提示下一步。</p>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="panel-header">
+            <div>
+              <p class="section-title">My Cards</p>
+              <h3>我已录入的卡片</h3>
+            </div>
+          </div>
+          <p class="muted">现在可以直接在这里修改别名、地区、卡组织、卡等级，也可以删除不再持有的卡。</p>
+          <div id="account-card-empty" class="empty-state">登录后会在这里展示你刚录入的卡片，便于继续去筛相关活动。</div>
+          <div id="account-card-list" class="activity-list"></div>
+
+          <div class="divider"></div>
+
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Matched Activities</p>
+              <h3>按我的持卡匹配到的活动</h3>
+            </div>
+          </div>
+          <div id="account-match-empty" class="empty-state">加载账户后，这里会根据你已录入的卡片自动展示当前可匹配的上线活动。</div>
+          <div id="account-match-list" class="activity-list"></div>
+        </article>
+
+        <aside class="main-content">
+          <section class="auth-panel">
+            <div class="panel-header">
+              <div>
+                <p class="section-title">Email</p>
+                <h3>修改邮箱</h3>
+              </div>
+            </div>
+            <form id="request-email-change-form" class="form-grid">
+              <label class="full-width">
+                <span>新邮箱 *</span>
+                <input id="account-new-email-input" name="new_email" type="email" placeholder="new@example.com" required />
+              </label>
+              <div class="full-width form-actions">
+                <button class="primary-button" type="submit">发送改邮箱验证码</button>
+                <span id="request-email-change-message" class="inline-message"></span>
+              </div>
+            </form>
+            <form id="confirm-email-change-form" class="form-grid top-gap">
+              <label>
+                <span>待确认新邮箱 *</span>
+                <input id="confirm-email-input" name="new_email" type="email" placeholder="new@example.com" required />
+              </label>
+              <label>
+                <span>验证码 *</span>
+                <input id="confirm-email-code-input" name="code" inputmode="numeric" maxlength="6" placeholder="6 位验证码" required />
+              </label>
+              <div class="full-width form-actions">
+                <button class="primary-button" type="submit">确认修改邮箱</button>
+                <span id="confirm-email-change-message" class="inline-message"></span>
+              </div>
+            </form>
+          </section>
+
+          <section class="auth-panel">
+            <div class="panel-header">
+              <div>
+                <p class="section-title">Notification</p>
+                <h3>Push 联系方式</h3>
+              </div>
+            </div>
+            <form id="push-preference-form" class="form-grid">
+              <label class="full-width">
+                <span>邮件通知开关</span>
+                <select id="push-email-enabled-select" name="push_email_enabled">
+                  <option value="true">开启</option>
+                  <option value="false">关闭</option>
+                </select>
+              </label>
+              <label class="full-width">
+                <span>最低推送价值（元）</span>
+                <input id="push-min-value-amount-input" name="push_min_value_amount" type="number" min="0" step="0.01" placeholder="例如 5；留空表示不过滤" />
+                <small>设置后，低于该预估价值的活动默认不推送邮件。</small>
+              </label>
+              <div class="full-width form-actions">
+                <button class="primary-button" type="submit">保存通知设置</button>
+                <span id="push-preference-message" class="inline-message"></span>
+              </div>
+            </form>
+          </section>
+
+          <section class="auth-panel">
+            <div class="panel-header">
+              <div>
+                <p class="section-title">Lifecycle</p>
+                <h3>账户状态操作</h3>
+              </div>
+            </div>
+            <div class="compact-grid">
+              <div class="auth-summary-card">
+                <strong>关闭账户</strong>
+                <p>进入停用状态，后续需要重新验证才能恢复使用。</p>
+                <div class="form-actions top-gap">
+                  <button id="close-account-btn" class="ghost-button" type="button">关闭账户</button>
+                </div>
+              </div>
+              <div class="auth-summary-card">
+                <strong>重新激活</strong>
+                <p>先发送验证码，再输入验证码恢复账户。</p>
+                <div class="settings-row top-gap">
+                  <button id="request-reactivate-btn" class="ghost-button" type="button">发送激活验证码</button>
+                  <input id="reactivate-code-input" placeholder="输入验证码" maxlength="6" />
+                  <button id="verify-reactivate-btn" class="primary-button" type="button">确认激活</button>
+                </div>
+                <p id="reactivate-message" class="inline-message top-gap"></p>
+              </div>
+            </div>
+
+            <div class="danger-note top-gap">
+              <h4>彻底注销</h4>
+              <p>这是不可逆操作。当前版本仍要求先申请验证码，再输入验证码确认删除，避免误删。</p>
+              <div class="settings-row top-gap">
+                <button id="request-delete-btn" class="ghost-button" type="button">发送注销验证码</button>
+                <input id="delete-code-input" placeholder="输入验证码" maxlength="6" />
+                <button id="delete-account-btn" class="danger-button" type="button">彻底注销账户</button>
+              </div>
+              <p id="delete-account-message" class="inline-message top-gap"></p>
+            </div>
+          </section>
+        </aside>
+      </section>
+    </main>
+
+    <script src="/static/admin-common.js?v=20260408e"></script>
+    <script src="/static/account.js?v=20260408e"></script>
+  </body>
+</html>
