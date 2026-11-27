@@ -2,18 +2,23 @@ from __future__ import annotations
 
 import argparse
 import os
+
 import uvicorn
 
-from .account_support import create_email_sender_from_env, create_verification_code_store_from_env
-from .admin_service import AdminService
+from .account_support import (
+    InMemoryVerificationCodeStore,
+    create_email_sender_from_env,
+    create_verification_code_store_from_env,
+)
 from .auth_service import AuthService
-from .auth_support import create_magic_link_sender_from_env
+from .card_catalog_seed import seed_card_catalog
 from .env_loader import load_dotenv
 from .http_app import create_app
 from .logging_config import configure_logging
+from .memory_repository import MemoryRepository
+from .models import CardProductListQuery
 from .mysql_repository import create_mysql_repository_from_env
-from .service import AccountService, ActivityService, ResendWebhookService, UserCardService
-from .sqlite_repository import create_sqlite_repository
+from .service import AccountService, ActivityService, CardCatalogService, ResendWebhookService, UserCardService
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -23,57 +28,108 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     serve_parser = subparsers.add_parser("serve")
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8000)
-    serve_parser.add_argument("--db", default=":memory:")
+    serve_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
 
-    create_admin_parser = subparsers.add_parser("create-admin")
-    create_admin_parser.add_argument("--db", default=":memory:")
-    create_admin_parser.add_argument("--email", required=True)
-    create_admin_parser.add_argument("--password", required=True)
-    create_admin_parser.add_argument("--role", default="super_admin")
+    seed_parser = subparsers.add_parser("seed-catalog")
+    seed_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
 
-    parser.set_defaults(command="serve", host="127.0.0.1", port=8000, db=":memory:")
+    push_parser = subparsers.add_parser(
+        "dispatch-pushes", help="给命中新活动的持卡人发推送邮件（幂等，可挂 cron）"
+    )
+    push_parser.add_argument("--activity-id", type=int, default=None)
+    push_parser.add_argument("--user-id", default=None)
+    push_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
+
+    claim_parser = subparsers.add_parser(
+        "dispatch-claims", help="给到了领奖时间的活动发领奖提醒（幂等，可挂 cron）"
+    )
+    claim_parser.add_argument("--activity-id", type=int, default=None)
+    claim_parser.add_argument("--user-id", default=None)
+    claim_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
+
+    parser.set_defaults(command="serve", host="127.0.0.1", port=8000, backend=None)
     return parser.parse_args(argv)
+
+
+def build_services(repository):
+    service = ActivityService(repository, catalog_repository=repository)
+    if isinstance(repository, MemoryRepository):
+        code_store = InMemoryVerificationCodeStore()
+    else:
+        code_store = create_verification_code_store_from_env()
+    account_service = AccountService(repository, code_store, create_email_sender_from_env())
+    auth_service = AuthService(repository, repository)
+    resend_webhook_service = ResendWebhookService(repository, os.getenv("RESEND_WEBHOOK_SECRET"))
+    user_card_service = UserCardService(
+        repository,
+        catalog_repository=repository,
+        activity_repository=repository,
+        account_service=account_service,
+    )
+    catalog_service = CardCatalogService(repository)
+    return {
+        "service": service,
+        "account_service": account_service,
+        "auth_service": auth_service,
+        "resend_webhook_service": resend_webhook_service,
+        "user_card_service": user_card_service,
+        "catalog_service": catalog_service,
+    }
 
 
 def main() -> None:
     load_dotenv()
     configure_logging()
     args = parse_args()
-    repository = create_repository(args.db)
-    code_store = None
+    repository = create_repository(getattr(args, "backend", None))
 
-    try:
-        if args.command == "create-admin":
-            magic_link_sender = create_magic_link_sender_from_env()
-            admin_service = AdminService(repository, repository, repository, magic_link_sender)
-            admin = admin_service.create_admin(args.email, args.password, role=args.role)
-            print(f"created admin {admin.email} role={admin.role}")
-            return
-        service = ActivityService(repository)
-        code_store = create_verification_code_store_from_env(getattr(repository, "connection", None))
-        account_service = AccountService(repository, code_store, create_email_sender_from_env())
-        magic_link_sender = create_magic_link_sender_from_env()
-        admin_service = AdminService(repository, repository, repository, magic_link_sender)
-        auth_service = AuthService(repository, repository, magic_link_sender)
-        resend_webhook_service = ResendWebhookService(repository, os.getenv("RESEND_WEBHOOK_SECRET"))
-        user_card_service = UserCardService(repository, account_service=account_service)
-        app = create_app(service, user_card_service, account_service, resend_webhook_service, auth_service, admin_service)
-        uvicorn.run(app, host=args.host, port=args.port)
-    finally:
-        code_store_connection = getattr(code_store, "connection", None) if code_store is not None else None
-        if code_store_connection is not None and code_store_connection is not repository.connection:
-            code_store_connection.close()
-        repository.connection.close()
+    if args.command == "seed-catalog":
+        counts = seed_card_catalog(repository)
+        print(f"seeded {counts['issuers']} issuers and {counts['card_products']} card products")
+        return
+
+    if args.command in {"dispatch-pushes", "dispatch-claims"}:
+        user_card_service = build_services(repository)["user_card_service"]
+        if args.command == "dispatch-pushes":
+            result = user_card_service.dispatch_push_notifications(
+                activity_id=args.activity_id, user_id=args.user_id
+            )
+        else:
+            result = user_card_service.dispatch_claim_reminders(
+                activity_id=args.activity_id, user_id=args.user_id
+            )
+        print(f"dispatched={result.dispatched} skipped={result.skipped} failed={result.failed}")
+        return
+
+    if isinstance(repository, MemoryRepository) and not repository.list_card_products(
+        CardProductListQuery(page=1, page_size=1)
+    ).items:
+        counts = seed_card_catalog(repository)
+        print(f"memory backend seeded: {counts['issuers']} issuers, {counts['card_products']} card products")
+
+    services = build_services(repository)
+    app = create_app(
+        services["service"],
+        user_card_service=services["user_card_service"],
+        account_service=services["account_service"],
+        resend_webhook_service=services["resend_webhook_service"],
+        auth_service=services["auth_service"],
+        card_catalog_service=services["catalog_service"],
+    )
+    uvicorn.run(app, host=args.host, port=args.port)
 
 
-def create_repository(database_url: str = ":memory:"):
-    backend = os.getenv("DATABASE_BACKEND", "sqlite").strip().lower() or "sqlite"
-    if backend == "sqlite":
-        return create_sqlite_repository(database_url)
-    if backend == "mysql":
-        os.environ.setdefault("VERIFICATION_CODE_STORE", "mysql")
+def create_repository(backend: str | None = None):
+    """There are exactly two storage backends: MySQL and an in-memory mock."""
+
+    selected = (backend or os.getenv("DATABASE_BACKEND", "mysql")).strip().lower() or "mysql"
+    if selected == "sqlite":
+        raise RuntimeError("sqlite backend has been removed, use mysql or memory")
+    if selected == "memory":
+        return MemoryRepository()
+    if selected == "mysql":
         return create_mysql_repository_from_env()
-    raise RuntimeError(f"unsupported DATABASE_BACKEND: {backend}")
+    raise RuntimeError(f"unsupported DATABASE_BACKEND: {selected}")
 
 
 if __name__ == "__main__":

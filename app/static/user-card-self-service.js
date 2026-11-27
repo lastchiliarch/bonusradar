@@ -1,159 +1,137 @@
-const selfCardState = {
-  metadata: null,
-  currentUser: null,
-  nextPath: "",
-};
+const selfCardState = { catalog: null, currentUser: null };
 
-const SELF_CARD_ACCOUNT_STORAGE_KEY = "bonusraders_account_context";
 document.addEventListener("DOMContentLoaded", async () => {
-  selfCardState.nextPath = getQueryParam("next");
-  document.getElementById("self-card-network-select").addEventListener("change", handleNetworkChange);
   document.getElementById("self-card-form").addEventListener("submit", handleSubmit);
-  document.getElementById("self-card-reset-btn").addEventListener("click", () => resetForm());
+  document
+    .getElementById("self-card-request-form")
+    .addEventListener("submit", handleCardRequest);
 
-  try {
-    selfCardState.metadata = await loadUserCardMetadata();
-  } catch (error) {
-    setMessage("self-card-form-message", error.message || "加载配置失败", true);
-    return;
-  }
-
-  fillSelect("self-card-network-select", selfCardState.metadata.networks, "请选择卡组织", "", false);
-  fillSelect("self-card-type-select", userCardTypeOptions(), "请选择卡种", "", false);
-  fillLevelOptions("");
-  hydrateNextActions();
+  await loadCatalog();
   await loadCurrentUser();
 });
 
-async function loadCurrentUser() {
-  const response = await fetchJson("/api/auth/me");
+async function loadCatalog() {
+  const response = await fetchJson("/api/meta/card-catalog");
   if (!response.ok) {
-    const stored = readStoredAccountContext();
-    if (stored?.user_uid) {
-      selfCardState.currentUser = stored;
-      renderStoredUserState(stored);
-      return;
+    setMessage("self-card-form-message", response.error || "加载卡列表失败", true);
+    return;
+  }
+  selfCardState.catalog = response.data;
+  fillProductSelect(response.data.card_products.items || []);
+}
+
+function fillProductSelect(products) {
+  const select = document.getElementById("self-card-product-select");
+  if (!select) return;
+  select.innerHTML = '<option value="">请选择你的卡</option>';
+  const groups = new Map();
+  products.forEach((product) => {
+    const issuer = product.issuer_name || product.issuer_code || "其他";
+    if (!groups.has(issuer)) {
+      const group = document.createElement("optgroup");
+      group.label = issuer;
+      groups.set(issuer, group);
+      select.appendChild(group);
     }
-    renderLoggedOutState();
+    const option = document.createElement("option");
+    option.value = product.code;
+    const name = product.alias ? `${product.alias}（${product.display_name}）` : product.display_name;
+    const network = product.network_label ? ` · ${product.network_label}` : "";
+    const level = product.level_label ? ` ${product.level_label}` : "";
+    option.textContent = `${name}${network}${level}`;
+    groups.get(issuer).appendChild(option);
+  });
+}
+
+async function loadCurrentUser() {
+  const response = await fetchJson("/api/account/profile");
+  if (!response.ok) {
+    document.getElementById("self-card-auth-empty").classList.remove("hidden");
+    document.getElementById("self-card-auth-ready").classList.add("hidden");
+    document.getElementById("self-card-user-badge").textContent = "等待登录";
+    document.getElementById("self-card-user-badge").className = "badge badge-pending";
+    document.getElementById("self-card-submit-btn").disabled = true;
     return;
   }
   selfCardState.currentUser = response.data;
-  renderLoggedInState(response.data);
-}
-
-function renderLoggedInState(account) {
   document.getElementById("self-card-auth-empty").classList.add("hidden");
   document.getElementById("self-card-auth-ready").classList.remove("hidden");
-  document.getElementById("self-card-user-email").textContent = account.email || "-";
-  document.getElementById("self-card-user-copy").textContent = `会把卡片直接保存到 ${account.user_uid} 名下。`;
+  document.getElementById("self-card-user-email").textContent = response.data.email || "-";
+  document.getElementById("self-card-user-copy").textContent = "卡片会记到当前账户下。";
   document.getElementById("self-card-user-badge").textContent = "已登录";
   document.getElementById("self-card-user-badge").className = "badge badge-online";
   document.getElementById("self-card-submit-btn").disabled = false;
 }
 
-function renderLoggedOutState() {
-  document.getElementById("self-card-auth-empty").classList.remove("hidden");
-  document.getElementById("self-card-auth-ready").classList.add("hidden");
-  document.getElementById("self-card-user-badge").textContent = "等待登录";
-  document.getElementById("self-card-user-badge").className = "badge badge-pending";
-  document.getElementById("self-card-submit-btn").disabled = true;
+function readCardPayload(form) {
+  const data = new FormData(form);
+  const payload = { product_code: (data.get("product_code") || "").trim() };
+  const nickname = (data.get("nickname") || "").trim();
+  if (nickname) payload.nickname = nickname;
+  return payload;
 }
 
-function renderStoredUserState(account) {
-  document.getElementById("self-card-auth-empty").classList.add("hidden");
-  document.getElementById("self-card-auth-ready").classList.remove("hidden");
-  document.getElementById("self-card-user-email").textContent = account.email || "-";
-  document.getElementById("self-card-user-copy").textContent = `将使用最近激活的账户 ${account.user_uid} 保存这张卡。`;
-  document.getElementById("self-card-user-badge").textContent = "本地已识别";
-  document.getElementById("self-card-user-badge").className = "badge badge-ready";
-  document.getElementById("self-card-submit-btn").disabled = false;
-}
-
-function handleNetworkChange() {
-  fillLevelOptions(document.getElementById("self-card-network-select").value);
-}
-
-function fillLevelOptions(networkCode, defaultValue = "") {
-  fillSelect(
-    "self-card-level-select",
-    levelOptionsForNetwork(selfCardState.metadata, networkCode),
-    networkCode ? "请选择卡等级" : "请先选择卡组织",
-    defaultValue,
-    false,
-  );
+async function findSavedCard(productCode) {
+  if (!productCode) return null;
+  const listed = await fetchJson("/api/user/cards?page=1&page_size=100");
+  if (!listed.ok) return null;
+  return (listed.data.items || []).find((card) => card.product_code === productCode) || null;
 }
 
 async function handleSubmit(event) {
   event.preventDefault();
-  const payload = normalizeBasicPayload(new FormData(event.target));
-  if (!selfCardState.currentUser?.user_uid) {
-    setMessage("self-card-form-message", "请先登录或先完成注册激活", true);
+  const form = event.currentTarget;
+  const payload = readCardPayload(form);
+  if (!payload.product_code) {
+    setMessage("self-card-form-message", "请先选择一张卡", true);
     return;
   }
-  payload.user_id = selfCardState.currentUser.user_uid;
-  const response = await fetchJson("/api/user/cards", {
+  let response = await fetchJson("/api/user/cards", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok && response.networkError) {
+    // 请求可能已经在服务端落库，只是响应没回来：查一次再决定要不要报错。
+    const saved = await findSavedCard(payload.product_code);
+    if (saved) {
+      response = { ok: true, data: saved };
+    }
+  }
+  if (!response.ok) {
+    setMessage("self-card-form-message", response.error || "保存失败", true);
+    return;
+  }
+  setMessage("self-card-form-message", "");
+  document.getElementById("self-card-success").classList.remove("hidden");
+  const savedLabel = response.data.display_name || response.data.product_name || response.data.product_code;
+  document.getElementById("self-card-success-copy").textContent = `已保存：${savedLabel}`;
+  form.reset();
+}
+
+async function handleCardRequest(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = new FormData(form);
+  const payload = {
+    input_text: (data.get("input_text") || "").trim(),
+    note: (data.get("note") || "").trim() || undefined,
+  };
+  const nickname = (data.get("nickname") || "").trim();
+  if (nickname) payload.nickname = nickname;
+  if (!payload.input_text) {
+    setMessage("self-card-request-message", "请填写卡名", true);
+    return;
+  }
+  const response = await fetchJson("/api/user/card-requests", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    setMessage("self-card-form-message", response.error || "保存失败", true);
+    setMessage("self-card-request-message", response.error || "提交失败", true);
     return;
   }
-  document.getElementById("self-card-success").classList.remove("hidden");
-  document.getElementById("self-card-success-copy").textContent = `卡片 ${response.data.id} 已保存到你的账户下。`;
-  document.getElementById("self-card-activity-link").href = buildActivityManageLink(response.data);
-  syncReturnLink();
-  setMessage("self-card-form-message", `保存成功，卡片 ID: ${response.data.id}`);
-  resetForm(false);
-}
-
-function resetForm(clearMessage = true) {
-  document.getElementById("self-card-form").reset();
-  fillSelect("self-card-network-select", selfCardState.metadata.networks, "请选择卡组织", "", false);
-  fillSelect("self-card-type-select", userCardTypeOptions(), "请选择卡种", "", false);
-  fillLevelOptions("");
-  if (clearMessage) {
-    setMessage("self-card-form-message", "");
-    document.getElementById("self-card-success").classList.add("hidden");
-  }
-}
-
-function buildActivityManageLink(card) {
-  const params = new URLSearchParams();
-  if (card?.issuer_bank_code) params.set("issuer_bank_code", card.issuer_bank_code);
-  if (card?.card_network_code) params.set("card_network_code", card.card_network_code);
-  const query = params.toString();
-  return query ? `/activities?${query}` : "/activities";
-}
-
-function hydrateNextActions() {
-  const loginLink = document.getElementById("self-card-login-link");
-  if (loginLink) {
-    const next = selfCardState.nextPath ? `/cards/new?next=${encodeURIComponent(selfCardState.nextPath)}` : "/cards/new";
-    loginLink.href = `/register?next=${encodeURIComponent(next)}`;
-  }
-  syncReturnLink();
-}
-
-function syncReturnLink() {
-  const returnLink = document.getElementById("self-card-return-link");
-  if (!returnLink) return;
-  if (!selfCardState.nextPath) {
-    returnLink.classList.add("hidden");
-    returnLink.href = "/";
-    return;
-  }
-  returnLink.classList.remove("hidden");
-  returnLink.href = selfCardState.nextPath;
-}
-
-function readStoredAccountContext() {
-  const raw = localStorage.getItem(SELF_CARD_ACCOUNT_STORAGE_KEY);
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch (_error) {
-    return null;
-  }
+  setMessage("self-card-request-message", "已提交，运营补齐后会在列表里出现");
+  form.reset();
 }

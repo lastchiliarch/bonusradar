@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>添加我的卡</title>
-    <link rel="stylesheet" href="/static/admin.css" />
+    <link rel="stylesheet" href="/static/app.css" />
   </head>
   <body>
     <header class="top-nav">
@@ -30,7 +30,7 @@
         <div class="auth-hero-copy">
           <p class="eyebrow">My Cards</p>
           <h2>添加我的卡</h2>
-          <p class="muted">登录后把自己常用的卡录入进来，后续筛活动和匹配规则都会更顺手。</p>
+          <p class="muted">从支持的卡列表里选一张，昵称填卡友们都怎么称呼这张卡（这个昵称只自己看得到）。列表里没有你的卡，就在下面提交申请，运营补齐后会出现在列表里。</p>
         </div>
         <div class="hero-badges">
           <span id="self-card-user-badge" class="badge badge-pending">等待登录</span>
@@ -47,14 +47,13 @@
           </div>
           <div id="self-card-auth-ready" class="auth-inline-note hidden">
             <h4 id="self-card-user-email">-</h4>
-            <p id="self-card-user-copy">当前会直接把新卡记到你的账户下，不需要再手输 user_id。</p>
+            <p id="self-card-user-copy">卡片会记到当前账户下。</p>
           </div>
           <div id="self-card-auth-empty" class="auth-inline-note">
             <h4>还没有登录态</h4>
-            <p>先去邮箱登录；如果你刚完成注册激活，这里也会自动识别最近一次保存到本地的账户。</p>
+            <p>先完成邮箱登录，然后回来添加卡片。</p>
             <div class="form-actions top-gap">
-              <a id="self-card-login-link" class="primary-button" href="/register">去登录 / 注册</a>
-              <a class="ghost-button" href="/account">我已经登录，去账户页确认</a>
+              <a class="primary-button" href="/register">去登录 / 注册</a>
             </div>
           </div>
         </article>
@@ -64,39 +63,57 @@
             <div class="panel-header">
               <div>
                 <p class="section-title">Card Form</p>
-                <h3>录入一张自己的卡</h3>
+                <h3>选择一张我持有的卡</h3>
               </div>
             </div>
             <form id="self-card-form" class="form-grid">
-              <label><span>发卡行 *</span><input id="self-card-bank-input" name="issuer_bank_code" placeholder="输入发卡行" required /></label>
-              <label><span>卡组织</span><select id="self-card-network-select" name="card_network_code"></select></label>
-              <label><span>卡产品 *</span><input id="self-card-product-input" name="card_product_code" placeholder="输入卡产品" required /></label>
-              <label><span>卡等级</span><select id="self-card-level-select" name="card_level_code"></select></label>
-              <label><span>卡种</span><select id="self-card-type-select" name="card_type_code"></select></label>
-              <label><span>国家</span><input name="country_code" placeholder="CN" /></label>
-              <label><span>地区</span><input name="region_code" placeholder="SH" /></label>
-              <label><span>别名</span><input name="alias" placeholder="常用海淘卡" /></label>
+              <label class="full-width">
+                <span>卡产品 *</span>
+                <select id="self-card-product-select" name="product_code" required>
+                  <option value="">加载中…</option>
+                </select>
+              </label>
+              <label><span>昵称</span><input name="nickname" placeholder="Pulse" maxlength="40" /></label>
               <div class="full-width form-actions">
                 <button id="self-card-submit-btn" class="primary-button" type="submit">保存我的卡</button>
-                <button id="self-card-reset-btn" class="ghost-button" type="button">清空表单</button>
                 <span id="self-card-form-message" class="inline-message"></span>
               </div>
             </form>
             <div id="self-card-success" class="auth-success-card top-gap hidden">
               <h4>卡片已保存</h4>
-              <p id="self-card-success-copy">你可以继续添加下一张，或者回到账户页继续配置。</p>
-            <div class="form-actions top-gap">
-              <a class="ghost-button" href="/account">返回账户设置</a>
-              <a id="self-card-activity-link" class="primary-button" href="/admin/activities/manage">去筛相关活动</a>
-              <a id="self-card-return-link" class="ghost-button hidden" href="/">返回刚才页面</a>
+              <p id="self-card-success-copy">可以继续添加下一张，或者去账户页看命中的活动。</p>
+              <div class="form-actions top-gap">
+                <a class="ghost-button" href="/account">返回账户设置</a>
+                <a class="primary-button" href="/activities">去看活动</a>
+              </div>
             </div>
-          </div>
+          </section>
+
+          <section class="auth-panel top-gap">
+            <div class="panel-header">
+              <div>
+                <p class="section-title">Request</p>
+                <h3>列表里没有我的卡</h3>
+              </div>
+            </div>
+            <form id="self-card-request-form" class="form-grid">
+              <label class="full-width">
+                <span>卡名（尽量写全）*</span>
+                <input name="input_text" placeholder="例如：招行经典白金卡 PLUS" maxlength="120" required />
+              </label>
+              <label><span>昵称</span><input name="nickname" placeholder="卡友们都怎么称呼这张卡" maxlength="40" /></label>
+              <label><span>补充说明</span><input name="note" placeholder="卡面颜色 / 发行年份 / 卡组织 / 发行地区" /></label>
+              <div class="full-width form-actions">
+                <button class="ghost-button" type="submit">提交申请</button>
+                <span id="self-card-request-message" class="inline-message"></span>
+              </div>
+            </form>
           </section>
         </aside>
       </section>
     </main>
 
-    <script src="/static/admin-common.js?v=20260408e"></script>
-    <script src="/static/user-card-self-service.js?v=20260408e"></script>
+    <script src="/static/common.js?v=20260504"></script>
+    <script src="/static/user-card-self-service.js?v=20260504"></script>
   </body>
 </html>

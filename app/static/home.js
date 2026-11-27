@@ -15,7 +15,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 });
 
 async function loadCurrentAccount() {
-  const response = await fetchJson("/api/auth/me");
+  const response = await fetchJson("/api/account/profile");
   if (response.ok && response.data?.status_label === "active" && response.data?.user_uid) {
     return response.data;
   }
@@ -254,7 +254,7 @@ function renderActivityCards(items, { emptyTitle }) {
       </div>
       <div class="activity-card-meta">
         <span class="meta-pill">${escapeHtml(activity.issuer_bank_name || activity.issuer_bank_code || "-")}</span>
-        <span class="meta-pill">${escapeHtml(activity.card_network_name || activity.card_network_code || "-")}</span>
+        <span class="meta-pill">截止 ${escapeHtml((activity.end_at || "-").slice(0, 10))}</span>
       </div>
       <div class="activity-card-actions top-gap">
         <a class="primary-button" href="/activities/${encodeURIComponent(activity.id)}">查看活动详情</a>
@@ -267,9 +267,9 @@ function renderActivityCards(items, { emptyTitle }) {
 function renderMatchCards(matches) {
   return matches.map((match) => {
     const activity = match.activity || {};
-    const reasons = (match.match_reasons || [])
-      .slice(0, 2)
-      .map((reason) => `<span class="meta-pill">${escapeHtml(reason)}</span>`)
+    const matchedCardLabels = (match.matched_cards || [])
+      .map((card) => card.alias || card.product_name || card.product_code || "已录入卡片")
+      .map((label) => `<span class="meta-pill">${escapeHtml(label)}</span>`)
       .join("");
     return `
       <article class="activity-card public-activity-card">
@@ -282,12 +282,12 @@ function renderMatchCards(matches) {
             </div>
             <p class="muted activity-card-summary">${escapeHtml(activity.summary || activity.reward_detail || activity.event_type_label || "-")}</p>
           </div>
-          <span class="badge badge-ready">匹配度 ${escapeHtml(String(match.match_score || 0))}</span>
+          <span class="badge badge-ready">已命中</span>
         </div>
         <div class="activity-card-meta">
           <span class="meta-pill">${escapeHtml(activity.issuer_bank_name || activity.issuer_bank_code || "-")}</span>
-          <span class="meta-pill">${escapeHtml(activity.card_network_name || activity.card_network_code || "-")}</span>
-          ${reasons}
+          <span class="meta-pill">截止 ${escapeHtml((activity.end_at || "-").slice(0, 10))}</span>
+          ${matchedCardLabels}
         </div>
         <div class="activity-card-actions top-gap">
           <a class="primary-button" href="/activities/${encodeURIComponent(activity.id)}">查看活动详情</a>

@@ -20,7 +20,9 @@ async function fetchJson(url, options) {
       error: typeof data === "string" ? data : data.error,
     };
   } catch (error) {
-    return { ok: false, error: error.message || "请求失败" };
+    // fetch 本身挂了（断网 / 服务重启 / 请求被中断），这里连状态码都没有。
+    console.error("[fetchJson] 网络请求失败", url, error);
+    return { ok: false, error: "网络连接失败，请稍后重试", networkError: true };
   }
 }
 
@@ -71,30 +73,11 @@ async function loadUserCardMetadata(force = false) {
   return userCardMetadataState.promise;
 }
 
-function findOptionLabel(options, code, fallback = "-") {
-  if (!code) return fallback;
-  const matched = (options || []).find((item) => item.code === code);
-  return matched ? matched.label : code;
-}
-
-function findUserCardLevelLabel(metadata, networkCode, levelCode, fallback = "-") {
-  if (!levelCode) return fallback;
-  const options = metadata?.levels_by_network?.[networkCode] || [];
-  const matched = options.find((item) => item.code === levelCode);
-  return matched ? matched.label : levelCode;
-}
-
 function userCardTypeOptions() {
   return [
     { code: "credit", label: "信用卡" },
     { code: "debit", label: "借记卡" },
   ];
-}
-
-function productOptionsForBank(metadata, issuerBankCode) {
-  const products = metadata?.products || [];
-  if (!issuerBankCode) return products;
-  return products.filter((item) => item.issuer_bank_code === issuerBankCode);
 }
 
 function levelOptionsForNetwork(metadata, networkCode) {
@@ -195,7 +178,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const stored = readStoredAccountContext();
   if (stored?.status_label === "active") btn.style.display = "none";
   // Confirm with server
-  fetchJson("/api/auth/me").then((response) => {
+  fetchJson("/api/account/profile").then((response) => {
     btn.style.display = response.ok ? "none" : "";
   });
 });

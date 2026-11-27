@@ -10,6 +10,34 @@ from typing import Any
 
 from .request_context import get_request_id
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_LOG_FILENAME = "bonusradar.log"
+
+
+def resolve_log_path() -> Path | None:
+    """Resolve the log file location from the environment.
+
+    Supported forms, in priority order:
+
+    1. ``LOG_FILE=/abs/path/app.log``  — explicit file path
+    2. ``LOG_DIR=/var/log/bonusradar`` — directory, filename from ``LOG_FILE_NAME``
+    3. neither set                     — no file logging, stdout only
+
+    Relative paths are resolved against the project root so the service does not
+    depend on the current working directory.
+    """
+
+    log_file = (os.getenv("LOG_FILE") or "").strip()
+    log_dir = (os.getenv("LOG_DIR") or "").strip()
+    if log_file:
+        path = Path(log_file).expanduser()
+    elif log_dir:
+        filename = (os.getenv("LOG_FILE_NAME") or DEFAULT_LOG_FILENAME).strip() or DEFAULT_LOG_FILENAME
+        path = Path(log_dir).expanduser() / filename
+    else:
+        return None
+    return path if path.is_absolute() else (PROJECT_ROOT / path)
+
 
 def mask_email(email: str | None) -> str | None:
     if not email or "@" not in email:
@@ -68,18 +96,26 @@ def configure_logging() -> None:
     handler.setFormatter(formatter)
     root_logger.handlers.clear()
     root_logger.addHandler(handler)
-    log_file = os.getenv("LOG_FILE")
-    if log_file:
-        log_path = Path(log_file)
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        file_handler = RotatingFileHandler(
-            log_path,
-            maxBytes=int(os.getenv("LOG_FILE_MAX_BYTES", "10485760")),
-            backupCount=int(os.getenv("LOG_FILE_BACKUP_COUNT", "5")),
-            encoding="utf-8",
-        )
-        file_handler.setFormatter(formatter)
-        root_logger.addHandler(file_handler)
+    log_path = resolve_log_path()
+    if log_path is not None:
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            file_handler = RotatingFileHandler(
+                log_path,
+                maxBytes=int(os.getenv("LOG_FILE_MAX_BYTES", "10485760")),
+                backupCount=int(os.getenv("LOG_FILE_BACKUP_COUNT", "5")),
+                encoding="utf-8",
+            )
+        except OSError as error:
+            # A misconfigured log path must not take the service down.
+            root_logger.addHandler(handler)
+            root_logger.warning(
+                "log file is not writable, falling back to stdout",
+                extra={"event": "logging.file.unavailable", "path": str(log_path), "error": str(error)},
+            )
+        else:
+            file_handler.setFormatter(formatter)
+            root_logger.addHandler(file_handler)
     root_logger.setLevel(level)
     for noisy_logger_name in (
         "httpx",

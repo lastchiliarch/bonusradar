@@ -99,8 +99,7 @@ async function loadActivities() {
       </div>
       <div class="activity-card-meta">
         <span class="meta-pill">${escapeHtml(activity.issuer_bank_name || activity.issuer_bank_code || "-")}</span>
-        <span class="meta-pill">${escapeHtml(activity.card_network_name || activity.card_network_code || "-")}</span>
-        <span class="meta-pill">${escapeHtml(activity.start_at || "-")}</span>
+        <span class="meta-pill">${escapeHtml((activity.start_at || "-").slice(0, 10))} 起</span>
       </div>
       <div class="activity-card-actions top-gap">
         <a class="primary-button" href="${buildActivityDetailLink(activity.id)}">查看活动详情</a>
@@ -111,7 +110,7 @@ async function loadActivities() {
 }
 
 async function loadCurrentAccount() {
-  const response = await fetchJson("/api/auth/me");
+  const response = await fetchJson("/api/account/profile");
   if (response.ok && response.data?.status_label === "active" && response.data?.user_uid) {
     return response.data;
   }

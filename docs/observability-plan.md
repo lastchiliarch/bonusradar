@@ -328,7 +328,7 @@
 - `opentelemetry-exporter-otlp`
 - `opentelemetry-instrumentation-fastapi`
 - `opentelemetry-instrumentation-httpx`
-- 可选 `opentelemetry-instrumentation-sqlite3` 或数据库层手工 span
+- 可选 `opentelemetry-instrumentation-mysql` 或数据库层手工 span
 
 用途：
 

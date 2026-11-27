@@ -1,26 +1,32 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 from typing import Any
 
 from .models import (
     Account,
-    AdminUser,
-    AuthChallenge,
-    AuthSession,
-    CreateAdminUserCommand,
-    CreateAuthChallengeCommand,
-    EmailSendLog,
     Activity,
     ActivityListQuery,
     ActivityListResult,
+    AuthSession,
+    CardProduct,
+    CardProductListQuery,
+    CardProductListResult,
+    CardRequest,
     CreateAccountCommand,
     CreateActivityCommand,
     CreateAuthSessionCommand,
+    CreateCardProductCommand,
+    CreateCardRequestCommand,
+    CreateIssuerCommand,
     CreateUserCardCommand,
+    EmailSendLog,
+    FileAsset,
+    Issuer,
     UpdateAccountCommand,
-    UpdateUserCardCommand,
     UpdateActivityCommand,
+    UpdateUserCardCommand,
     UserCard,
     UserCardListQuery,
     UserCardListResult,
@@ -48,10 +54,10 @@ class ActivityRepository(ABC):
         verification_status: int | None,
         review_note: str | None,
         reviewed_by: str | None,
-        published_at: str | None,
-        offline_at: str | None,
-        deleted_at: str | None,
-        updated_at: str,
+        published_at: datetime | None,
+        offline_at: datetime | None,
+        deleted_at: datetime | None,
+        updated_at: datetime,
     ) -> Activity:
         raise NotImplementedError
 
@@ -64,12 +70,8 @@ class ActivityRepository(ABC):
         reason_code: str,
         reason_detail: str | None,
         operator_user_id: str | None,
-        created_at: str,
+        created_at: datetime,
     ) -> None:
-        raise NotImplementedError
-
-    @abstractmethod
-    def fetch_activity_row(self, activity_id: int) -> dict[str, Any] | None:
         raise NotImplementedError
 
     @abstractmethod
@@ -78,6 +80,106 @@ class ActivityRepository(ABC):
 
     @abstractmethod
     def list_online_activities(self) -> list[Activity]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_activity_cards(self, activity_id: int) -> list[str]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_activities_for_card_codes(self, card_codes: list[str]) -> list[Activity]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_push_targets(self, activity_id: int | None, user_id: str | None) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def record_push_dispatch(
+        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
+    ) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_claim_targets(
+        self, current_time: datetime, activity_id: int | None, user_id: str | None
+    ) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def record_claim_dispatch(
+        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
+    ) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def create_file_asset(
+        self,
+        *,
+        storage_backend: str,
+        bucket_name: str | None,
+        object_key: str,
+        file_category: str,
+        original_filename: str,
+        content_type: str,
+        size_bytes: int,
+        md5_hex: str,
+        created_by: str | None,
+        created_at: datetime,
+        updated_at: datetime,
+    ) -> FileAsset:
+        raise NotImplementedError
+
+    @abstractmethod
+    def get_file_asset(self, asset_id: int) -> FileAsset | None:
+        raise NotImplementedError
+
+
+class CatalogRepository(ABC):
+    @abstractmethod
+    def upsert_issuer(self, command: CreateIssuerCommand) -> Issuer:
+        raise NotImplementedError
+
+    @abstractmethod
+    def get_issuer(self, code: str) -> Issuer | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_issuers(self, include_inactive: bool = False) -> list[Issuer]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def upsert_card_product(self, command: CreateCardProductCommand) -> CardProduct:
+        raise NotImplementedError
+
+    @abstractmethod
+    def get_card_product(self, code: str) -> CardProduct | None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_card_products(self, query: CardProductListQuery) -> CardProductListResult:
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_card_products_by_codes(self, codes: list[str]) -> list[CardProduct]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def create_card_request(self, command: CreateCardRequestCommand) -> CardRequest:
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_card_requests(self, status: str | None = None, limit: int = 50) -> list[CardRequest]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def review_card_request(
+        self, request_id: int, status: str, reviewed_by: str | None, reviewed_at: datetime
+    ) -> CardRequest:
         raise NotImplementedError
 
 
@@ -91,28 +193,19 @@ class UserCardRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    def get_user_card_by_product(self, user_id: str, product_code: str) -> UserCard | None:
+        raise NotImplementedError
+
+    @abstractmethod
     def update_user_card(self, card_id: int, user_id: str, command: UpdateUserCardCommand) -> UserCard | None:
         raise NotImplementedError
 
     @abstractmethod
-    def delete_user_card(self, card_id: int, user_id: str, deleted_at: str) -> UserCard | None:
+    def delete_user_card(self, card_id: int, user_id: str, deleted_at: datetime) -> UserCard | None:
         raise NotImplementedError
 
     @abstractmethod
     def list_user_cards(self, query: UserCardListQuery) -> UserCardListResult:
-        raise NotImplementedError
-
-    @abstractmethod
-    def find_duplicate_user_card(
-        self,
-        user_id: str,
-        issuer_bank_code: str,
-        card_product_code: str | None,
-    ) -> UserCard | None:
-        raise NotImplementedError
-
-    @abstractmethod
-    def fetch_user_card_row(self, card_id: int, user_id: str) -> dict[str, Any] | None:
         raise NotImplementedError
 
     @abstractmethod
@@ -134,15 +227,15 @@ class AccountRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    def get_account_by_username(self, username: str) -> Account | None:
+        raise NotImplementedError
+
+    @abstractmethod
     def list_accounts(self, keyword: str, limit: int = 20) -> list[Account]:
         raise NotImplementedError
 
     @abstractmethod
     def update_account(self, user_uid: str, command: UpdateAccountCommand) -> Account:
-        raise NotImplementedError
-
-    @abstractmethod
-    def delete_account(self, user_uid: str, deleted_at: str, anonymized_email: str) -> Account:
         raise NotImplementedError
 
     @abstractmethod
@@ -153,7 +246,7 @@ class AccountRepository(ABC):
         to_status: int,
         reason_code: str,
         operator_user_id: str | None,
-        created_at: str,
+        created_at: datetime,
     ) -> None:
         raise NotImplementedError
 
@@ -165,7 +258,7 @@ class AccountRepository(ABC):
         event_type: str,
         resend_email_id: str | None,
         payload: str,
-        received_at: str,
+        received_at: datetime,
     ) -> bool:
         raise NotImplementedError
 
@@ -182,7 +275,7 @@ class AccountRepository(ABC):
         error_code: str | None,
         error_message: str | None,
         last_webhook_event: str | None,
-        created_at: str,
+        created_at: datetime,
     ) -> EmailSendLog:
         raise NotImplementedError
 
@@ -196,7 +289,7 @@ class AccountRepository(ABC):
         error_code: str | None = None,
         error_message: str | None = None,
         last_webhook_event: str | None = None,
-        updated_at: str,
+        updated_at: datetime,
     ) -> EmailSendLog:
         raise NotImplementedError
 
@@ -211,18 +304,6 @@ class AccountRepository(ABC):
 
 class AuthRepository(ABC):
     @abstractmethod
-    def create_auth_challenge(self, command: CreateAuthChallengeCommand) -> AuthChallenge:
-        raise NotImplementedError
-
-    @abstractmethod
-    def get_auth_challenge_by_token_hash(self, token_hash: str) -> AuthChallenge | None:
-        raise NotImplementedError
-
-    @abstractmethod
-    def consume_auth_challenge(self, challenge_id: int, consumed_at: str) -> AuthChallenge:
-        raise NotImplementedError
-
-    @abstractmethod
     def create_auth_session(self, command: CreateAuthSessionCommand) -> AuthSession:
         raise NotImplementedError
 
@@ -231,27 +312,9 @@ class AuthRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def touch_auth_session(self, session_id: int, last_seen_at: str) -> AuthSession:
+    def touch_auth_session(self, session_id: int, last_seen_at: datetime) -> AuthSession:
         raise NotImplementedError
 
     @abstractmethod
-    def revoke_auth_session(self, session_id: int, revoked_at: str) -> AuthSession:
-        raise NotImplementedError
-
-
-class AdminRepository(ABC):
-    @abstractmethod
-    def create_admin_user(self, command: CreateAdminUserCommand) -> AdminUser:
-        raise NotImplementedError
-
-    @abstractmethod
-    def get_admin_user_by_email(self, email: str) -> AdminUser | None:
-        raise NotImplementedError
-
-    @abstractmethod
-    def get_admin_user_by_id(self, admin_user_id: int) -> AdminUser | None:
-        raise NotImplementedError
-
-    @abstractmethod
-    def touch_admin_user_login(self, admin_user_id: int, last_login_at: str) -> AdminUser:
+    def revoke_auth_session(self, session_id: int, revoked_at: datetime) -> AuthSession:
         raise NotImplementedError

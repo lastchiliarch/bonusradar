@@ -78,120 +78,6 @@ class InMemoryVerificationCodeStore(VerificationCodeStore):
             self._records.pop(key, None)
 
 
-class SQLiteVerificationCodeStore(VerificationCodeStore):
-    def __init__(self, connection: Any) -> None:
-        self.connection = connection
-        self._ensure_schema()
-
-    def _ensure_schema(self) -> None:
-        self.connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS verification_codes (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              email TEXT NOT NULL,
-              scene TEXT NOT NULL,
-              code_hash TEXT NOT NULL,
-              expires_at TEXT NOT NULL,
-              attempt_count INTEGER NOT NULL DEFAULT 0,
-              consumed_at TEXT,
-              last_sent_at TEXT,
-              locked_at TEXT,
-              created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL,
-              UNIQUE(email, scene)
-            )
-            """
-        )
-        self.connection.execute(
-            """
-            CREATE INDEX IF NOT EXISTS idx_verification_codes_expires_at
-              ON verification_codes(expires_at)
-            """
-        )
-        self.connection.commit()
-
-    def save_code(self, record: VerificationCodeRecord) -> None:
-        now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-        self.connection.execute(
-            """
-            INSERT INTO verification_codes (
-              email, scene, code_hash, expires_at, attempt_count,
-              consumed_at, last_sent_at, locked_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(email, scene) DO UPDATE SET
-              code_hash = excluded.code_hash,
-              expires_at = excluded.expires_at,
-              attempt_count = excluded.attempt_count,
-              consumed_at = excluded.consumed_at,
-              last_sent_at = excluded.last_sent_at,
-              locked_at = excluded.locked_at,
-              updated_at = excluded.updated_at
-            """,
-            (
-                record.email,
-                record.scene,
-                record.code_hash,
-                record.expires_at,
-                record.attempt_count,
-                record.consumed_at,
-                record.last_sent_at,
-                record.locked_at,
-                now,
-                now,
-            ),
-        )
-        self.connection.commit()
-
-    def get_active_code(self, email: str, scene: str) -> VerificationCodeRecord | None:
-        row = self.connection.execute(
-            """
-            SELECT email, scene, code_hash, expires_at, attempt_count,
-                   consumed_at, last_sent_at, locked_at
-            FROM verification_codes
-            WHERE email = ? AND scene = ?
-            """,
-            (email, scene),
-        ).fetchone()
-        return None if row is None else _verification_code_record_from_mapping(dict(row))
-
-    def mark_consumed(self, email: str, scene: str, consumed_at: str) -> None:
-        self.connection.execute(
-            """
-            UPDATE verification_codes
-            SET consumed_at = ?, updated_at = ?
-            WHERE email = ? AND scene = ?
-            """,
-            (consumed_at, consumed_at, email, scene),
-        )
-        self.connection.commit()
-
-    def increment_attempts(self, email: str, scene: str, locked_at: str | None = None) -> int:
-        updated_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-        self.connection.execute(
-            """
-            UPDATE verification_codes
-            SET attempt_count = attempt_count + 1,
-                locked_at = COALESCE(?, locked_at),
-                updated_at = ?
-            WHERE email = ? AND scene = ?
-            """,
-            (locked_at, updated_at, email, scene),
-        )
-        self.connection.commit()
-        row = self.connection.execute(
-            "SELECT attempt_count FROM verification_codes WHERE email = ? AND scene = ?",
-            (email, scene),
-        ).fetchone()
-        return 0 if row is None else int(row["attempt_count"])
-
-    def delete_codes(self, email: str, scene: str | None = None) -> None:
-        if scene is None:
-            self.connection.execute("DELETE FROM verification_codes WHERE email = ?", (email,))
-        else:
-            self.connection.execute("DELETE FROM verification_codes WHERE email = ? AND scene = ?", (email, scene))
-        self.connection.commit()
-
-
 class MySQLVerificationCodeStore(VerificationCodeStore):
     def __init__(self, connection: Any, connection_factory: Callable[[], Any] | None = None) -> None:
         self.connection = connection
@@ -403,14 +289,12 @@ def create_mysql_verification_code_store_from_env() -> MySQLVerificationCodeStor
     return MySQLVerificationCodeStore(connect(), connection_factory=connect)
 
 
-def create_verification_code_store_from_env(sqlite_connection: Any | None = None) -> VerificationCodeStore:
-    backend = os.getenv("VERIFICATION_CODE_STORE", "sqlite").strip().lower() or "sqlite"
+def create_verification_code_store_from_env() -> VerificationCodeStore:
+    """Verification codes live either in MySQL (production) or in memory (tests)."""
+
+    backend = os.getenv("VERIFICATION_CODE_STORE", "mysql").strip().lower() or "mysql"
     if backend == "memory":
         return InMemoryVerificationCodeStore()
-    if backend == "sqlite":
-        if sqlite_connection is None:
-            raise RuntimeError("sqlite connection is required when VERIFICATION_CODE_STORE=sqlite")
-        return SQLiteVerificationCodeStore(sqlite_connection)
     if backend == "mysql":
         return create_mysql_verification_code_store_from_env()
     raise RuntimeError(f"unsupported VERIFICATION_CODE_STORE: {backend}")

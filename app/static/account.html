@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Bonusraders 账户设置</title>
-    <link rel="stylesheet" href="/static/admin.css" />
+    <link rel="stylesheet" href="/static/app.css" />
   </head>
   <body>
     <header class="top-nav">
@@ -45,20 +45,12 @@
           <div class="panel-header">
             <div>
               <p class="section-title">Profile</p>
-              <h3>加载账户资料</h3>
+              <h3>当前登录账户</h3>
             </div>
           </div>
-          <form id="account-profile-form" class="form-grid">
-            <label class="full-width">
-              <span>用户 UID *</span>
-              <input id="account-user-id-input" name="user_id" placeholder="user_xxx" required />
-            </label>
-            <div class="full-width form-actions">
-              <button class="primary-button" type="submit">加载资料</button>
-              <button id="use-session-user-btn" class="ghost-button" type="button">使用最近注册用户</button>
-              <span id="account-profile-message" class="inline-message"></span>
-            </div>
-          </form>
+          <div class="auth-inline-note">
+            <p id="account-profile-message">正在读取当前登录态…</p>
+          </div>
 
           <div class="divider"></div>
 
@@ -103,7 +95,7 @@
               <h3>我已录入的卡片</h3>
             </div>
           </div>
-          <p class="muted">现在可以直接在这里修改别名、地区、卡组织、卡等级，也可以删除不再持有的卡。</p>
+          <p class="muted">这里只看得到你自己的昵称；卡产品、发卡行、卡组织、卡等级都来自我们的卡目录，不需要也不允许手动填写。</p>
           <div id="account-card-empty" class="empty-state">登录后会在这里展示你刚录入的卡片，便于继续去筛相关活动。</div>
           <div id="account-card-list" class="activity-list"></div>
 
@@ -124,30 +116,30 @@
             <div class="panel-header">
               <div>
                 <p class="section-title">Email</p>
-                <h3>修改邮箱</h3>
+                <h3>绑定 / 更换邮箱（可选）</h3>
               </div>
             </div>
             <form id="request-email-change-form" class="form-grid">
               <label class="full-width">
-                <span>新邮箱 *</span>
-                <input id="account-new-email-input" name="new_email" type="email" placeholder="new@example.com" required />
+                <span>邮箱地址 *</span>
+                <input id="account-new-email-input" name="email" type="email" placeholder="you@example.com" required />
               </label>
               <div class="full-width form-actions">
-                <button class="primary-button" type="submit">发送改邮箱验证码</button>
+                <button class="primary-button" type="submit">发送绑定验证码</button>
                 <span id="request-email-change-message" class="inline-message"></span>
               </div>
             </form>
             <form id="confirm-email-change-form" class="form-grid top-gap">
               <label>
-                <span>待确认新邮箱 *</span>
-                <input id="confirm-email-input" name="new_email" type="email" placeholder="new@example.com" required />
+                <span>待确认邮箱 *</span>
+                <input id="confirm-email-input" name="email" type="email" placeholder="you@example.com" required />
               </label>
               <label>
                 <span>验证码 *</span>
                 <input id="confirm-email-code-input" name="code" inputmode="numeric" maxlength="6" placeholder="6 位验证码" required />
               </label>
               <div class="full-width form-actions">
-                <button class="primary-button" type="submit">确认修改邮箱</button>
+                <button class="primary-button" type="submit">确认绑定邮箱</button>
                 <span id="confirm-email-change-message" class="inline-message"></span>
               </div>
             </form>
@@ -180,49 +172,11 @@
             </form>
           </section>
 
-          <section class="auth-panel">
-            <div class="panel-header">
-              <div>
-                <p class="section-title">Lifecycle</p>
-                <h3>账户状态操作</h3>
-              </div>
-            </div>
-            <div class="compact-grid">
-              <div class="auth-summary-card">
-                <strong>关闭账户</strong>
-                <p>进入停用状态，后续需要重新验证才能恢复使用。</p>
-                <div class="form-actions top-gap">
-                  <button id="close-account-btn" class="ghost-button" type="button">关闭账户</button>
-                </div>
-              </div>
-              <div class="auth-summary-card">
-                <strong>重新激活</strong>
-                <p>先发送验证码，再输入验证码恢复账户。</p>
-                <div class="settings-row top-gap">
-                  <button id="request-reactivate-btn" class="ghost-button" type="button">发送激活验证码</button>
-                  <input id="reactivate-code-input" placeholder="输入验证码" maxlength="6" />
-                  <button id="verify-reactivate-btn" class="primary-button" type="button">确认激活</button>
-                </div>
-                <p id="reactivate-message" class="inline-message top-gap"></p>
-              </div>
-            </div>
-
-            <div class="danger-note top-gap">
-              <h4>彻底注销</h4>
-              <p>这是不可逆操作。当前版本仍要求先申请验证码，再输入验证码确认删除，避免误删。</p>
-              <div class="settings-row top-gap">
-                <button id="request-delete-btn" class="ghost-button" type="button">发送注销验证码</button>
-                <input id="delete-code-input" placeholder="输入验证码" maxlength="6" />
-                <button id="delete-account-btn" class="danger-button" type="button">彻底注销账户</button>
-              </div>
-              <p id="delete-account-message" class="inline-message top-gap"></p>
-            </div>
-          </section>
         </aside>
       </section>
     </main>
 
-    <script src="/static/admin-common.js?v=20260408e"></script>
-    <script src="/static/account.js?v=20260408e"></script>
+    <script src="/static/common.js?v=20260504"></script>
+    <script src="/static/account.js?v=20260504"></script>
   </body>
 </html>

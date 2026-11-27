@@ -32,7 +32,7 @@ async function loadSubmissionMetadata() {
 }
 
 async function hydrateSubmissionAccount() {
-  const response = await fetchJson("/api/auth/me");
+  const response = await fetchJson("/api/account/profile");
   if (!response.ok || response.data?.status_label !== "active" || !response.data?.user_uid) {
     renderLoggedOutSubmissionState();
     return;
@@ -131,7 +131,7 @@ async function loadMySubmissions() {
       </div>
       <div class="activity-card-meta">
         <span>${escapeHtml(item.issuer_bank_name || item.issuer_bank_code || "-")}</span>
-        <span>${escapeHtml(item.card_network_name || item.card_network_code || "-")}</span>
+        <span>${escapeHtml((item.start_at || "-").slice(0, 10))} 起</span>
         <span>${escapeHtml(formatEstimatedValue(item.estimated_value_amount))}</span>
         <span>${escapeHtml(item.updated_at || "-")}</span>
       </div>

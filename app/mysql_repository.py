@@ -1,279 +1,249 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import datetime, timezone
-from decimal import Decimal
-from pathlib import Path
-import re
+from datetime import datetime
+import os
+import threading
 from typing import Any
 
-from .sqlite_repository import SQLiteActivityRepository
 from .models import (
+    Account,
+    AccountStatus,
     Activity,
     ActivityListQuery,
     ActivityListResult,
+    AuthSession,
+    CardProduct,
+    CardProductListQuery,
+    CardProductListResult,
+    CardRequest,
+    CreateAccountCommand,
     CreateActivityCommand,
+    CreateAuthSessionCommand,
+    CreateCardProductCommand,
+    CreateCardRequestCommand,
+    CreateIssuerCommand,
+    CreateUserCardCommand,
+    EmailSendLog,
     FileAsset,
+    Issuer,
     LifecycleStatus,
+    UpdateAccountCommand,
     UpdateActivityCommand,
+    UpdateUserCardCommand,
+    UserCard,
+    UserCardListQuery,
+    UserCardListResult,
+    VerificationStatus,
+    parse_datetime,
     utc_now,
 )
-from .repository import ActivityRepository
+from .mysql_schema import (
+    MYSQL_COLUMN_DROPS,
+    MYSQL_COLUMN_MIGRATIONS,
+    MYSQL_COLUMN_RENAMES,
+    MYSQL_SCHEMA_SQL,
+)
+from .repository import (
+    AccountRepository,
+    ActivityRepository,
+    AuthRepository,
+    CatalogRepository,
+    UserCardRepository,
+)
 
 
-MYSQL_SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS `wool_activities` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `title` VARCHAR(255) NOT NULL,
-  `summary` TEXT DEFAULT NULL,
-  `content` LONGTEXT DEFAULT NULL,
-  `source_url` TEXT DEFAULT NULL,
-  `source_type` VARCHAR(32) DEFAULT NULL,
-  `source_note` TEXT DEFAULT NULL,
-  `deep_link` TEXT DEFAULT NULL,
-  `landing_page_url` TEXT DEFAULT NULL,
-  `image_url` TEXT DEFAULT NULL,
-  `image_asset_id` BIGINT UNSIGNED DEFAULT NULL,
-  `activity_type` VARCHAR(32) NOT NULL DEFAULT 'bank',
-  `event_type_code` VARCHAR(32) NOT NULL,
-  `issuer_bank_code` VARCHAR(64) NOT NULL,
-  `card_network_code` VARCHAR(32) NOT NULL,
-  `card_product_code` VARCHAR(64) DEFAULT NULL,
-  `card_level_requirement` VARCHAR(32) DEFAULT NULL,
-  `card_type_restriction` VARCHAR(16) DEFAULT NULL,
-  `country_code` VARCHAR(16) DEFAULT NULL,
-  `region_code` VARCHAR(32) DEFAULT NULL,
-  `reward_detail` TEXT DEFAULT NULL,
-  `participation_condition` TEXT DEFAULT NULL,
-  `participation_steps` TEXT DEFAULT NULL,
-  `risk_tip` TEXT DEFAULT NULL,
-  `value_score` TINYINT DEFAULT NULL,
-  `urgency_level_code` VARCHAR(16) NOT NULL,
-  `tags` VARCHAR(255) DEFAULT NULL,
-  `raw_data` LONGTEXT DEFAULT NULL,
-  `issuer_entity` VARCHAR(64) DEFAULT NULL,
-  `issuer_group` VARCHAR(64) DEFAULT NULL,
-  `card_network` VARCHAR(32) DEFAULT NULL,
-  `card_product` VARCHAR(64) DEFAULT NULL,
-  `card_type_constraint` VARCHAR(16) DEFAULT NULL,
-  `card_level_min` VARCHAR(32) DEFAULT NULL,
-  `normalization_status` VARCHAR(32) DEFAULT NULL,
-  `normalization_confidence` DECIMAL(5,2) DEFAULT NULL,
-  `normalization_version` VARCHAR(32) DEFAULT NULL,
-  `normalized_at` DATETIME(3) DEFAULT NULL,
-  `start_at` DATETIME(3) NOT NULL,
-  `end_at` DATETIME(3) NOT NULL,
-  `lifecycle_status` SMALLINT NOT NULL,
-  `verification_status` SMALLINT NOT NULL,
-  `review_note` TEXT DEFAULT NULL,
-  `created_by` VARCHAR(64) NOT NULL,
-  `reviewed_by` VARCHAR(64) DEFAULT NULL,
-  `published_at` DATETIME(3) DEFAULT NULL,
-  `offline_at` DATETIME(3) DEFAULT NULL,
-  `deleted_at` DATETIME(3) DEFAULT NULL,
-  `created_at` DATETIME(3) NOT NULL,
-  `updated_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  KEY `idx_wool_activities_status` (`lifecycle_status`, `verification_status`, `updated_at`),
-  KEY `idx_wool_activities_match_dims` (`activity_type`, `issuer_bank_code`, `card_network_code`, `card_product_code`, `event_type_code`),
-  KEY `idx_wool_activities_created_by` (`created_by`, `updated_at`)
-);
+ACTIVITY_COLUMNS = """
+  id, title, summary, content, source_url, deep_link, landing_page_url, image_url, image_asset_id,
+  activity_type, event_type_code, issuer_bank_code, issuer_bank_name, country_code, region_code,
+  reward_detail, estimated_value_amount, claim_reminder_enabled, claim_delay_days, claim_release_time,
+  claim_notify_at, claim_starts_at, claim_note, participation_condition, participation_steps, risk_tip,
+  value_score, urgency_level_code, tags, submission_source, start_at, end_at, lifecycle_status,
+  verification_status, review_note, created_by, reviewed_by, published_at, offline_at, deleted_at,
+  created_at, updated_at
+"""
 
-CREATE TABLE IF NOT EXISTS `wool_activity_status_logs` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `from_status` SMALLINT DEFAULT NULL,
-  `to_status` SMALLINT NOT NULL,
-  `reason_code` VARCHAR(32) NOT NULL,
-  `reason_detail` TEXT DEFAULT NULL,
-  `operator_user_id` VARCHAR(64) DEFAULT NULL,
-  `created_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  KEY `idx_wool_activity_status_logs_activity_created` (`activity_id`, `created_at`),
-  CONSTRAINT `fk_wool_activity_status_logs_activity`
-    FOREIGN KEY (`activity_id`) REFERENCES `wool_activities` (`id`)
-);
+ACTIVITY_INSERT_COLUMNS = """
+  title, summary, content, source_url, deep_link, landing_page_url, image_url, image_asset_id,
+  activity_type, event_type_code, issuer_bank_code, issuer_bank_name, country_code, region_code,
+  reward_detail, estimated_value_amount, claim_reminder_enabled, claim_delay_days, claim_release_time,
+  claim_notify_at, claim_starts_at, claim_note, participation_condition, participation_steps, risk_tip,
+  value_score, urgency_level_code, tags, submission_source, start_at, end_at, lifecycle_status,
+  verification_status, review_note, created_by, reviewed_by, published_at, offline_at, deleted_at,
+  created_at, updated_at
+"""
 
-CREATE TABLE IF NOT EXISTS `file_assets` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `storage_backend` VARCHAR(32) NOT NULL,
-  `bucket_name` VARCHAR(255) DEFAULT NULL,
-  `object_key` VARCHAR(512) NOT NULL,
-  `file_category` VARCHAR(64) NOT NULL,
-  `original_filename` VARCHAR(255) NOT NULL,
-  `content_type` VARCHAR(128) NOT NULL,
-  `size_bytes` BIGINT UNSIGNED NOT NULL,
-  `md5_hex` CHAR(32) NOT NULL,
-  `created_by` VARCHAR(255) DEFAULT NULL,
-  `created_at` DATETIME(3) NOT NULL,
-  `updated_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uniq_file_assets_object_key` (`object_key`),
-  KEY `idx_file_assets_category_created` (`file_category`, `created_at`)
-);
-
-CREATE TABLE IF NOT EXISTS `activity_recall_keys` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `activity_type` VARCHAR(32) NOT NULL,
-  `key_type` VARCHAR(64) NOT NULL,
-  `key_value` VARCHAR(255) NOT NULL,
-  `created_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  KEY `idx_activity_recall_keys_lookup` (`activity_type`, `key_type`, `key_value`, `activity_id`),
-  CONSTRAINT `fk_activity_recall_keys_activity`
-    FOREIGN KEY (`activity_id`) REFERENCES `wool_activities` (`id`)
-);
-
-CREATE TABLE IF NOT EXISTS `dictionary_items` (
-  `dict_type` VARCHAR(32) NOT NULL,
-  `code` VARCHAR(64) NOT NULL,
-  `display_name` VARCHAR(128) NOT NULL,
-  `is_active` TINYINT NOT NULL DEFAULT 1,
-  `sort_order` INT NOT NULL DEFAULT 0,
-  `created_at` DATETIME(3) NOT NULL,
-  `updated_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`dict_type`, `code`),
-  KEY `idx_dictionary_items_type_active` (`dict_type`, `is_active`, `display_name`, `code`)
-);
-
-CREATE TABLE IF NOT EXISTS `cards` (
-  `code` VARCHAR(64) NOT NULL,
-  `display_name` VARCHAR(128) NOT NULL,
-  `normalized_key` VARCHAR(255) NOT NULL,
-  `issuer_code` VARCHAR(64) NOT NULL,
-  `issuer_group` VARCHAR(64) DEFAULT NULL,
-  `network_code` VARCHAR(32) DEFAULT NULL,
-  `product_code` VARCHAR(64) DEFAULT NULL,
-  `country_code` VARCHAR(16) DEFAULT NULL,
-  `region_code` VARCHAR(32) DEFAULT NULL,
-  `card_level_code` VARCHAR(32) DEFAULT NULL,
-  `card_type_code` VARCHAR(32) DEFAULT NULL,
-  `is_active` TINYINT NOT NULL DEFAULT 1,
-  `created_at` DATETIME(3) NOT NULL,
-  `updated_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`code`),
-  UNIQUE KEY `uniq_cards_normalized_key` (`normalized_key`),
-  KEY `idx_cards_issuer` (`issuer_code`, `is_active`)
-);
-
-CREATE TABLE IF NOT EXISTS `catalog_aliases` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `target_type` VARCHAR(32) NOT NULL,
-  `target_code` VARCHAR(64) NOT NULL,
-  `alias_text` VARCHAR(255) NOT NULL,
-  `normalized_alias` VARCHAR(255) NOT NULL,
-  `created_by` VARCHAR(255) DEFAULT NULL,
-  `created_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uniq_catalog_aliases_target_alias` (`target_type`, `normalized_alias`),
-  KEY `idx_catalog_aliases_lookup` (`target_type`, `normalized_alias`)
-);
+USER_CARD_SELECT = """
+  SELECT uc.id, uc.user_id, uc.product_code, uc.nickname,
+         uc.created_at, uc.updated_at, uc.deleted_at,
+         cp.display_name AS product_name, cp.alias AS product_alias,
+         cp.issuer_code, cp.network_code, cp.level_code, cp.type_code,
+         i.name AS issuer_name
+  FROM user_cards uc
+  LEFT JOIN card_products cp ON cp.code = uc.product_code
+  LEFT JOIN issuers i ON i.code = cp.issuer_code
 """
 
 
-class MySQLActivityRepository(ActivityRepository):
+class MySQLRepository(
+    ActivityRepository,
+    CatalogRepository,
+    UserCardRepository,
+    AccountRepository,
+    AuthRepository,
+):
     def __init__(self, connection: Any) -> None:
         self.connection = connection
+        # 只有一条 MySQL 连接：把语句串行化，避免并发调用打乱协议（含将来的后台任务）。
+        self._lock = threading.RLock()
+
+    # ------------------------------------------------------------------
+    # plumbing
+    # ------------------------------------------------------------------
+
+    def _cursor(self, *, dictionary: bool = True):
+        return self.connection.cursor(dictionary=dictionary)
+
+    def _fetch_all(self, sql: str, params: tuple | list = ()) -> list[dict[str, Any]]:
+        with self._lock:
+            cursor = self._cursor()
+            try:
+                cursor.execute(sql, tuple(params))
+                return list(cursor.fetchall())
+            finally:
+                cursor.close()
+
+    def _fetch_one(self, sql: str, params: tuple | list = ()) -> dict[str, Any] | None:
+        rows = self._fetch_all(sql, params)
+        return rows[0] if rows else None
+
+    def _execute(self, sql: str, params: tuple | list = ()) -> int:
+        with self._lock:
+            cursor = self._cursor(dictionary=False)
+            try:
+                cursor.execute(sql, tuple(params))
+                last_id = cursor.lastrowid or 0
+                return int(last_id)
+            finally:
+                cursor.close()
+
+    def _commit(self) -> None:
+        with self._lock:
+            self.connection.commit()
+
+    def ensure_schema(self) -> None:
+        with self._lock:
+            try:
+                cursor = self.connection.cursor()
+            except Exception as error:  # pragma: no cover - driver specific
+                raise RuntimeError("mysql connection is not available") from error
+            try:
+                for statement in split_statements(MYSQL_SCHEMA_SQL):
+                    cursor.execute(statement)
+                self._apply_schema_migrations(cursor)
+                self.connection.commit()
+            finally:
+                cursor.close()
+
+    def _apply_schema_migrations(self, cursor: Any) -> None:
+        """把老库升级到当前 schema，避免部署新代码后写库直接报 Unknown column。"""
+
+        columns: dict[str, set[str]] = {}
+
+        def table_columns(table: str) -> set[str]:
+            if table not in columns:
+                cursor.execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+                    "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
+                    (table,),
+                )
+                columns[table] = {str(row[0]).lower() for row in cursor.fetchall()}
+            return columns[table]
+
+        def drop(table: str, column: str) -> None:
+            cursor.execute(f"ALTER TABLE `{table}` DROP COLUMN `{column}`")
+            columns[table].discard(column)
+
+        for table, legacy_column, current_column in MYSQL_COLUMN_RENAMES:
+            existing = table_columns(table)
+            if current_column in existing:
+                if legacy_column in existing:
+                    drop(table, legacy_column)
+                continue
+            if legacy_column in existing:
+                cursor.execute(
+                    f"ALTER TABLE `{table}` CHANGE COLUMN `{legacy_column}` "
+                    f"`{current_column}` VARCHAR(64) DEFAULT NULL"
+                )
+                columns[table].discard(legacy_column)
+                columns[table].add(current_column)
+
+        for table, column, ddl in MYSQL_COLUMN_MIGRATIONS:
+            if column not in table_columns(table):
+                cursor.execute(ddl)
+                columns[table].add(column)
+
+        for table, column in MYSQL_COLUMN_DROPS:
+            if column in table_columns(table):
+                drop(table, column)
+
+    # ------------------------------------------------------------------
+    # activities
+    # ------------------------------------------------------------------
 
     def create_activity(self, command: CreateActivityCommand) -> Activity:
-        timestamp = utc_now()
-        cursor = self.connection.cursor(dictionary=True)
-        cursor.execute(
-            """
-            INSERT INTO wool_activities (
-              title, summary, content, source_url, source_type, source_note, deep_link, landing_page_url,
-              image_url, image_asset_id, activity_type, event_type_code, issuer_bank_code, card_network_code,
-              card_product_code, card_level_requirement, card_type_restriction, country_code, region_code, reward_detail,
-              participation_condition, participation_steps, risk_tip, value_score, raw_data, issuer_entity, issuer_group,
-              card_network, card_product, card_type_constraint, card_level_min, normalization_status,
-              normalization_confidence, normalization_version, normalized_at, urgency_level_code, tags,
-              start_at, end_at, lifecycle_status, verification_status, review_note, created_by,
-              reviewed_by, published_at, offline_at, deleted_at, created_at, updated_at
-            ) VALUES (
-              %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-              %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-              %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
-            )
-            """,
-            (
-                command.title,
-                command.summary,
-                command.content,
-                command.source_url,
-                command.source_type,
-                command.source_note,
-                command.deep_link,
-                command.landing_page_url,
-                command.image_url,
-                command.image_asset_id,
-                command.activity_type,
-                command.event_type_code,
-                command.issuer_bank_code,
-                command.card_network_code,
-                command.card_product_code,
-                command.card_level_requirement,
-                command.card_type_restriction,
-                command.country_code,
-                command.region_code,
-                command.reward_detail,
-                command.participation_condition,
-                command.participation_steps,
-                command.risk_tip,
-                command.value_score,
-                command.raw_data,
-                command.issuer_entity,
-                command.issuer_group,
-                command.card_network,
-                command.card_product,
-                command.card_type_constraint,
-                command.card_level_min,
-                command.normalization_status,
-                command.normalization_confidence,
-                command.normalization_version,
-                command.normalized_at,
-                command.urgency_level_code,
-                command.tags,
-                command.start_at,
-                command.end_at,
-                110,
-                10,
-                None,
-                command.created_by,
-                None,
-                None,
-                None,
-                None,
-                timestamp,
-                timestamp,
-            ),
+        now = utc_now()
+        payload = asdict(command)
+        card_codes = payload.pop("card_codes", [])
+        payload.update(
+            {
+                "lifecycle_status": int(LifecycleStatus.PENDING_REVIEW),
+                "verification_status": int(VerificationStatus.PENDING),
+                "review_note": None,
+                "reviewed_by": None,
+                "published_at": None,
+                "offline_at": None,
+                "deleted_at": None,
+                "created_at": now,
+                "updated_at": now,
+            }
         )
-        activity_id = int(cursor.lastrowid)
-        self.connection.commit()
-        cursor.close()
-        return self._must_get(activity_id)
+        columns = [column.strip() for column in ACTIVITY_INSERT_COLUMNS.replace("\n", " ").split(",") if column.strip()]
+        placeholders = ", ".join(["%s"] * len(columns))
+        activity_id = self._execute(
+            f"INSERT INTO wool_activities ({', '.join(columns)}) VALUES ({placeholders})",
+            [payload.get(column) for column in columns],
+        )
+        self._replace_activity_cards(activity_id, card_codes)
+        self.log_status_transition(
+            activity_id, None, payload["lifecycle_status"], "created", None, payload["created_by"], now
+        )
+        self._commit()
+        activity = self.get_activity(activity_id)
+        assert activity is not None
+        return activity
 
     def get_activity(self, activity_id: int) -> Activity | None:
-        return self._fetch_activity(activity_id)
+        row = self._fetch_one(f"SELECT {ACTIVITY_COLUMNS} FROM wool_activities WHERE id = %s", (activity_id,))
+        return None if row is None else self._to_activity(row)
 
     def update_activity(self, activity_id: int, command: UpdateActivityCommand) -> Activity:
-        self._must_get(activity_id)
-        display_name_fields = {"issuer_bank_name", "card_network_name", "card_product_name"}
-        updates = {
-            key: value
-            for key, value in asdict(command).items()
-            if value is not None and key not in display_name_fields
-        }
-        if not updates:
-            return self._must_get(activity_id)
-        updates["updated_at"] = utc_now()
-        assignments = ", ".join(f"{field} = %s" for field in updates)
-        values = list(updates.values()) + [activity_id]
-        cursor = self.connection.cursor()
-        cursor.execute(f"UPDATE wool_activities SET {assignments} WHERE id = %s", values)
-        self.connection.commit()
-        cursor.close()
-        return self._must_get(activity_id)
+        payload = {key: value for key, value in asdict(command).items() if value is not None}
+        card_codes = payload.pop("card_codes", None)
+        if payload:
+            payload["updated_at"] = utc_now()
+            assignments = ", ".join(f"{column} = %s" for column in payload)
+            self._execute(
+                f"UPDATE wool_activities SET {assignments} WHERE id = %s",
+                [*payload.values(), activity_id],
+            )
+        if card_codes is not None:
+            self._replace_activity_cards(activity_id, card_codes)
+        self._commit()
+        activity = self.get_activity(activity_id)
+        if activity is None:
+            raise KeyError(f"activity {activity_id} not found")
+        return activity
 
     def update_status(
         self,
@@ -282,42 +252,38 @@ class MySQLActivityRepository(ActivityRepository):
         verification_status: int | None,
         review_note: str | None,
         reviewed_by: str | None,
-        published_at: str | None,
-        offline_at: str | None,
-        deleted_at: str | None,
-        updated_at: str,
+        published_at: datetime | None,
+        offline_at: datetime | None,
+        deleted_at: datetime | None,
+        updated_at: datetime,
     ) -> Activity:
-        current = self._must_get(activity_id)
-        next_verification_status = current.verification_status if verification_status is None else verification_status
-        cursor = self.connection.cursor()
-        cursor.execute(
-            """
-            UPDATE wool_activities
-            SET lifecycle_status = %s,
-                verification_status = %s,
-                review_note = %s,
-                reviewed_by = COALESCE(%s, reviewed_by),
-                published_at = COALESCE(%s, published_at),
-                offline_at = COALESCE(%s, offline_at),
-                deleted_at = COALESCE(%s, deleted_at),
-                updated_at = %s
-            WHERE id = %s
-            """,
-            (
-                lifecycle_status,
-                next_verification_status,
-                review_note,
-                reviewed_by,
-                published_at,
-                offline_at,
-                deleted_at,
-                updated_at,
-                activity_id,
-            ),
-        )
-        self.connection.commit()
-        cursor.close()
-        return self._must_get(activity_id)
+        assignments = ["lifecycle_status = %s", "updated_at = %s"]
+        values: list[Any] = [lifecycle_status, updated_at]
+        if verification_status is not None:
+            assignments.append("verification_status = %s")
+            values.append(verification_status)
+        if review_note is not None:
+            assignments.append("review_note = %s")
+            values.append(review_note)
+        if reviewed_by is not None:
+            assignments.append("reviewed_by = %s")
+            values.append(reviewed_by)
+        if published_at is not None:
+            assignments.append("published_at = %s")
+            values.append(published_at)
+        if offline_at is not None:
+            assignments.append("offline_at = %s")
+            values.append(offline_at)
+        if deleted_at is not None:
+            assignments.append("deleted_at = %s")
+            values.append(deleted_at)
+        values.append(activity_id)
+        self._execute(f"UPDATE wool_activities SET {', '.join(assignments)} WHERE id = %s", values)
+        self._commit()
+        activity = self.get_activity(activity_id)
+        if activity is None:
+            raise KeyError(f"activity {activity_id} not found")
+        return activity
 
     def log_status_transition(
         self,
@@ -327,69 +293,186 @@ class MySQLActivityRepository(ActivityRepository):
         reason_code: str,
         reason_detail: str | None,
         operator_user_id: str | None,
-        created_at: str,
+        created_at: datetime,
     ) -> None:
-        cursor = self.connection.cursor()
-        cursor.execute(
+        self._execute(
             """
-            INSERT INTO wool_activity_status_logs (
-              activity_id, from_status, to_status, reason_code, reason_detail, operator_user_id, created_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+            INSERT INTO wool_activity_status_logs
+              (activity_id, from_status, to_status, reason_code, reason_detail, operator_user_id, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             """,
             (activity_id, from_status, to_status, reason_code, reason_detail, operator_user_id, created_at),
         )
-        self.connection.commit()
-        cursor.close()
-
-    def fetch_activity_row(self, activity_id: int) -> dict[str, Any] | None:
-        activity = self._fetch_activity(activity_id)
-        return None if activity is None else activity.to_dict()
+        self._commit()
 
     def list_activities(self, query: ActivityListQuery) -> ActivityListResult:
-        where_sql, values = self._build_where(query)
-        count_cursor = self.connection.cursor(dictionary=True)
-        count_cursor.execute(f"SELECT COUNT(*) AS total FROM wool_activities {where_sql}", values)
-        total = int(count_cursor.fetchone()["total"])
-        count_cursor.close()
-
+        where = ["1 = 1"]
+        values: list[Any] = []
+        if query.lifecycle_status is not None:
+            where.append("a.lifecycle_status = %s")
+            values.append(int(query.lifecycle_status))
+        if query.verification_status is not None:
+            where.append("a.verification_status = %s")
+            values.append(int(query.verification_status))
+        if query.activity_type:
+            where.append("a.activity_type = %s")
+            values.append(query.activity_type)
+        if query.issuer_bank_code:
+            where.append("a.issuer_bank_code = %s")
+            values.append(query.issuer_bank_code)
+        if query.event_type_code:
+            where.append("a.event_type_code = %s")
+            values.append(query.event_type_code)
+        if query.created_by:
+            where.append("a.created_by = %s")
+            values.append(query.created_by)
+        if query.ends_before is not None:
+            where.append("a.end_at <= %s")
+            values.append(query.ends_before)
+        if query.card_code:
+            where.append("EXISTS (SELECT 1 FROM activity_cards ac WHERE ac.activity_id = a.id AND ac.product_code = %s)")
+            values.append(query.card_code)
+        if query.keyword:
+            where.append("(a.title LIKE %s OR a.summary LIKE %s)")
+            keyword = f"%{query.keyword.strip()}%"
+            values.extend([keyword, keyword])
+        where_sql = " AND ".join(where)
+        total_row = self._fetch_one(
+            f"SELECT COUNT(*) AS total FROM wool_activities a WHERE {where_sql}", values
+        )
+        total = int(total_row["total"]) if total_row else 0
         offset = (query.page - 1) * query.page_size
-        list_cursor = self.connection.cursor(dictionary=True)
-        list_cursor.execute(
+        rows = self._fetch_all(
             f"""
-            {self._activity_select_sql()}
-            {where_sql}
-            ORDER BY updated_at DESC, id DESC
+            SELECT {ACTIVITY_COLUMNS} FROM wool_activities a
+            WHERE {where_sql}
+            ORDER BY a.updated_at DESC, a.id DESC
             LIMIT %s OFFSET %s
             """,
             [*values, query.page_size, offset],
         )
-        items = [self._to_activity(row) for row in list_cursor.fetchall()]
-        list_cursor.close()
-        return ActivityListResult(items=items, total=total, page=query.page, page_size=query.page_size)
+        return ActivityListResult(
+            items=[self._to_activity(row) for row in rows],
+            total=total,
+            page=query.page,
+            page_size=query.page_size,
+        )
 
     def list_online_activities(self) -> list[Activity]:
-        cursor = self.connection.cursor(dictionary=True)
-        cursor.execute(
-            """
-            SELECT
-              a.*,
-              issuer_dict.display_name AS issuer_bank_name,
-              network_dict.display_name AS card_network_name,
-              card.display_name AS card_product_name
-            FROM wool_activities a
-            LEFT JOIN dictionary_items issuer_dict
-              ON issuer_dict.dict_type = 'issuer' AND issuer_dict.code = a.issuer_bank_code
-            LEFT JOIN dictionary_items network_dict
-              ON network_dict.dict_type = 'network' AND network_dict.code = a.card_network_code
-            LEFT JOIN cards card ON card.code = a.card_product_code
+        rows = self._fetch_all(
+            f"""
+            SELECT {ACTIVITY_COLUMNS} FROM wool_activities
             WHERE lifecycle_status = %s
-            ORDER BY updated_at DESC, id DESC
+            ORDER BY end_at ASC, value_score DESC, id DESC
             """,
             (int(LifecycleStatus.ONLINE),),
         )
-        items = [self._to_activity(row) for row in cursor.fetchall()]
-        cursor.close()
-        return items
+        return [self._to_activity(row) for row in rows]
+
+    def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
+        self._replace_activity_cards(activity_id, card_codes)
+        self._commit()
+
+    def list_activity_cards(self, activity_id: int) -> list[str]:
+        rows = self._fetch_all(
+            "SELECT product_code FROM activity_cards WHERE activity_id = %s ORDER BY product_code",
+            (activity_id,),
+        )
+        return [row["product_code"] for row in rows]
+
+    def list_activities_for_card_codes(self, card_codes: list[str]) -> list[Activity]:
+        if not card_codes:
+            return []
+        placeholders = ", ".join(["%s"] * len(card_codes))
+        rows = self._fetch_all(
+            f"""
+            SELECT DISTINCT {ACTIVITY_COLUMNS}
+            FROM wool_activities a
+            JOIN activity_cards ac ON ac.activity_id = a.id
+            WHERE a.lifecycle_status = %s AND ac.product_code IN ({placeholders})
+            ORDER BY a.end_at ASC, a.value_score DESC, a.id DESC
+            """,
+            [int(LifecycleStatus.ONLINE), *card_codes],
+        )
+        return [self._to_activity(row) for row in rows]
+
+    def list_push_targets(self, activity_id: int | None, user_id: str | None) -> list[dict[str, Any]]:
+        where = ["a.lifecycle_status = %s", "d.activity_id IS NULL"]
+        values: list[Any] = [int(LifecycleStatus.ONLINE)]
+        if activity_id is not None:
+            where.append("a.id = %s")
+            values.append(activity_id)
+        if user_id is not None:
+            where.append("uc.user_id = %s")
+            values.append(user_id)
+        rows = self._fetch_all(
+            f"""
+            SELECT DISTINCT a.id AS activity_id, uc.user_id AS user_id
+            FROM wool_activities a
+            JOIN activity_cards ac ON ac.activity_id = a.id
+            JOIN user_cards uc ON uc.product_code = ac.product_code AND uc.deleted_at IS NULL
+            LEFT JOIN activity_push_dispatches d ON d.activity_id = a.id AND d.user_id = uc.user_id
+            WHERE {' AND '.join(where)}
+            """,
+            values,
+        )
+        return rows
+
+    def record_push_dispatch(
+        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
+    ) -> None:
+        self._execute(
+            """
+            INSERT INTO activity_push_dispatches (activity_id, user_id, email_log_id, sent_at)
+            VALUES (%s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE sent_at = VALUES(sent_at), email_log_id = VALUES(email_log_id)
+            """,
+            (activity_id, user_id, email_log_id, sent_at),
+        )
+        self._commit()
+
+    def list_claim_targets(
+        self, current_time: datetime, activity_id: int | None, user_id: str | None
+    ) -> list[dict[str, Any]]:
+        where = [
+            "a.claim_reminder_enabled = 1",
+            "a.claim_starts_at IS NOT NULL",
+            "a.claim_starts_at <= %s",
+            "a.lifecycle_status IN (%s, %s)",
+            "d.activity_id IS NULL",
+        ]
+        values: list[Any] = [current_time, int(LifecycleStatus.ONLINE), int(LifecycleStatus.OFFLINE)]
+        if activity_id is not None:
+            where.append("a.id = %s")
+            values.append(activity_id)
+        if user_id is not None:
+            where.append("uc.user_id = %s")
+            values.append(user_id)
+        rows = self._fetch_all(
+            f"""
+            SELECT DISTINCT a.id AS activity_id, uc.user_id AS user_id
+            FROM wool_activities a
+            JOIN activity_cards ac ON ac.activity_id = a.id
+            JOIN user_cards uc ON uc.product_code = ac.product_code AND uc.deleted_at IS NULL
+            LEFT JOIN activity_claim_dispatches d ON d.activity_id = a.id AND d.user_id = uc.user_id
+            WHERE {' AND '.join(where)}
+            """,
+            values,
+        )
+        return rows
+
+    def record_claim_dispatch(
+        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
+    ) -> None:
+        self._execute(
+            """
+            INSERT INTO activity_claim_dispatches (activity_id, user_id, email_log_id, sent_at)
+            VALUES (%s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE sent_at = VALUES(sent_at), email_log_id = VALUES(email_log_id)
+            """,
+            (activity_id, user_id, email_log_id, sent_at),
+        )
+        self._commit()
 
     def create_file_asset(
         self,
@@ -403,15 +486,15 @@ class MySQLActivityRepository(ActivityRepository):
         size_bytes: int,
         md5_hex: str,
         created_by: str | None,
+        created_at: datetime,
+        updated_at: datetime,
     ) -> FileAsset:
-        timestamp = utc_now()
-        cursor = self.connection.cursor(dictionary=True)
-        cursor.execute(
+        asset_id = self._execute(
             """
-            INSERT INTO file_assets (
-              storage_backend, bucket_name, object_key, file_category, original_filename,
-              content_type, size_bytes, md5_hex, created_by, created_at, updated_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            INSERT INTO file_assets
+              (storage_backend, bucket_name, object_key, file_category, original_filename, content_type,
+               size_bytes, md5_hex, created_by, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 storage_backend,
@@ -423,557 +506,760 @@ class MySQLActivityRepository(ActivityRepository):
                 size_bytes,
                 md5_hex,
                 created_by,
-                timestamp,
-                timestamp,
+                created_at,
+                updated_at,
             ),
         )
-        asset_id = int(cursor.lastrowid)
-        self.connection.commit()
-        cursor.close()
-        return self._must_get_file_asset(asset_id)
-
-    def get_file_asset(self, asset_id: int) -> FileAsset | None:
-        cursor = self.connection.cursor(dictionary=True)
-        cursor.execute("SELECT * FROM file_assets WHERE id = %s", (asset_id,))
-        row = cursor.fetchone()
-        cursor.close()
-        return None if row is None else self._to_file_asset(row)
-
-    def rebuild_activity_recall_keys(self, activity_id: int) -> None:
-        activity = self._must_get(activity_id)
-        cursor = self.connection.cursor()
-        cursor.execute("DELETE FROM activity_recall_keys WHERE activity_id = %s", (activity_id,))
-        timestamp = utc_now()
-        for key_type, key_value in self._activity_recall_pairs(activity):
-            cursor.execute(
-                """
-                INSERT INTO activity_recall_keys (
-                  activity_id, activity_type, key_type, key_value, created_at
-                ) VALUES (%s, %s, %s, %s, %s)
-                """,
-                (activity.id, activity.activity_type, key_type, key_value, timestamp),
-            )
-        self.connection.commit()
-        cursor.close()
-
-    def query_activity_candidates(self, activity_type: str, query_keys: list[tuple[str, str]]) -> list[dict[str, Any]]:
-        if not query_keys:
-            return []
-        values_sql = " UNION ALL ".join(["SELECT %s AS key_type, %s AS key_value"] * len(query_keys))
-        params: list[Any] = []
-        for key_type, key_value in query_keys:
-            params.extend([key_type, key_value])
-        params.append(activity_type)
-        cursor = self.connection.cursor(dictionary=True)
-        cursor.execute(
-            f"""
-            SELECT ark.activity_id, COUNT(*) AS matched_key_count
-            FROM activity_recall_keys ark
-            JOIN ({values_sql}) user_keys
-              ON ark.key_type = user_keys.key_type
-             AND ark.key_value = user_keys.key_value
-            WHERE ark.activity_type = %s
-            GROUP BY ark.activity_id
-            ORDER BY matched_key_count DESC, ark.activity_id DESC
-            """,
-            params,
-        )
-        rows = list(cursor.fetchall())
-        cursor.close()
-        return rows
-
-    def _fetch_activity(self, activity_id: int) -> Activity | None:
-        cursor = self.connection.cursor(dictionary=True)
-        cursor.execute(f"{self._activity_select_sql()} WHERE a.id = %s", (activity_id,))
-        row = cursor.fetchone()
-        cursor.close()
-        return None if row is None else self._to_activity(row)
-
-    def _must_get(self, activity_id: int) -> Activity:
-        activity = self._fetch_activity(activity_id)
-        if activity is None:
-            raise KeyError(f"activity {activity_id} not found")
-        return activity
-
-    def _must_get_file_asset(self, asset_id: int) -> FileAsset:
+        self._commit()
         asset = self.get_file_asset(asset_id)
         if asset is None:
             raise KeyError(f"file asset {asset_id} not found")
         return asset
 
-    @staticmethod
-    def _build_where(query: ActivityListQuery) -> tuple[str, list[Any]]:
-        where_clauses: list[str] = []
-        values: list[Any] = []
-        if query.keyword:
-            where_clauses.append("(title LIKE %s OR summary LIKE %s OR tags LIKE %s)")
-            keyword = f"%{query.keyword}%"
-            values.extend([keyword, keyword, keyword])
-        if query.activity_type:
-            where_clauses.append("activity_type = %s")
-            values.append(query.activity_type)
-        if query.issuer_bank_code:
-            where_clauses.append("issuer_bank_code = %s")
-            values.append(query.issuer_bank_code)
-        if query.card_network_code:
-            where_clauses.append("card_network_code = %s")
-            values.append(query.card_network_code)
-        if query.event_type_code:
-            where_clauses.append("event_type_code = %s")
-            values.append(query.event_type_code)
-        if query.lifecycle_status is not None:
-            where_clauses.append("lifecycle_status = %s")
-            values.append(query.lifecycle_status)
-        if query.verification_status is not None:
-            where_clauses.append("verification_status = %s")
-            values.append(query.verification_status)
-        if query.created_by:
-            where_clauses.append("created_by = %s")
-            values.append(query.created_by)
-        if not where_clauses:
-            return "", values
-        return "WHERE " + " AND ".join(where_clauses), values
-
-    @staticmethod
-    def _to_activity(row: dict[str, Any]) -> Activity:
-        row.setdefault("image_asset_id", None)
-        row.setdefault("issuer_bank_name", None)
-        row.setdefault("card_network_name", None)
-        row.setdefault("card_product_name", None)
-        return Activity(**row)
-
-    @staticmethod
-    def _activity_select_sql() -> str:
-        return """
-            SELECT
-              a.*,
-              issuer_dict.display_name AS issuer_bank_name,
-              network_dict.display_name AS card_network_name,
-              card.display_name AS card_product_name
-            FROM wool_activities a
-            LEFT JOIN dictionary_items issuer_dict
-              ON issuer_dict.dict_type = 'issuer' AND issuer_dict.code = a.issuer_bank_code
-            LEFT JOIN dictionary_items network_dict
-              ON network_dict.dict_type = 'network' AND network_dict.code = a.card_network_code
-            LEFT JOIN cards card ON card.code = a.card_product_code
-        """
-
-    @staticmethod
-    def _to_file_asset(row: dict[str, Any]) -> FileAsset:
-        return FileAsset(**row)
-
-    @staticmethod
-    def _activity_recall_pairs(activity: Activity) -> list[tuple[str, str]]:
-        pairs: list[tuple[str, str]] = []
-        if activity.activity_type:
-            pairs.append(("activity_type", activity.activity_type))
-        if activity.issuer_entity:
-            pairs.append(("issuer_entity", activity.issuer_entity))
-        if activity.issuer_group:
-            pairs.append(("issuer_group", activity.issuer_group))
-        if activity.card_network:
-            pairs.append(("card_network", activity.card_network))
-        if activity.card_product:
-            pairs.append(("card_product", activity.card_product))
-        if activity.region_code:
-            pairs.append(("region", activity.region_code))
-        elif activity.country_code:
-            pairs.append(("country", activity.country_code))
-        return pairs
-
-
-class MySQLCursorResult:
-    def __init__(self, cursor: Any, rows: list[dict[str, Any]] | None = None) -> None:
-        self._cursor = cursor
-        self._rows = rows
-        self.lastrowid = cursor.lastrowid
-        self.rowcount = cursor.rowcount
-
-    def fetchone(self) -> dict[str, Any] | None:
-        if self._rows is None:
-            row = self._cursor.fetchone()
-            return None if row is None else _normalize_mysql_row(row)
-        if not self._rows:
+    def get_file_asset(self, asset_id: int) -> FileAsset | None:
+        row = self._fetch_one("SELECT * FROM file_assets WHERE id = %s", (asset_id,))
+        if row is None:
             return None
-        return self._rows.pop(0)
-
-    def fetchall(self) -> list[dict[str, Any]]:
-        if self._rows is None:
-            return [_normalize_mysql_row(row) for row in self._cursor.fetchall()]
-        rows = self._rows
-        self._rows = []
-        return rows
-
-
-class MySQLCompatConnection:
-    """Small DB-API adapter that lets the SQLite repository logic run on MySQL."""
-
-    def __init__(self, connection: Any) -> None:
-        self._connection = connection
-
-    def execute(self, sql: str, params: Any = ()) -> MySQLCursorResult:
-        translated_sql = _translate_sqlite_sql(sql)
-        translated_params = tuple(_normalize_mysql_param(value) for value in (params or ()))
-        cursor = self._connection.cursor(dictionary=True)
-        try:
-            cursor.execute(translated_sql, translated_params)
-            rows = None
-            if cursor.with_rows:
-                rows = [_normalize_mysql_row(row) for row in cursor.fetchall()]
-            return MySQLCursorResult(cursor, rows)
-        except Exception:
-            cursor.close()
-            raise
-
-    def commit(self) -> None:
-        self._connection.commit()
-
-    def close(self) -> None:
-        self._connection.close()
-
-
-class MySQLRepository(SQLiteActivityRepository):
-    def __init__(self, connection: Any) -> None:
-        self.raw_connection = connection
-        self.connection = MySQLCompatConnection(connection)
-        self._ensure_mysql_schema()
-        self._seed_card_catalog()
-        self.connection.commit()
-
-    def _migrate_schema(self) -> None:
-        return None
-
-    def _ensure_mysql_schema(self) -> None:
-        schema_sql = _load_mysql_schema_sql()
-        cursor = self.raw_connection.cursor()
-        try:
-            for statement in _split_mysql_statements(schema_sql):
-                cursor.execute(statement)
-            self._migrate_wool_activities_schema(cursor)
-            self._migrate_user_cards_schema(cursor)
-            self.raw_connection.commit()
-        finally:
-            cursor.close()
-
-    def _migrate_wool_activities_schema(self, cursor: Any) -> None:
-        columns = self._mysql_columns(cursor, "wool_activities")
-        nullable_columns = {
-            "card_product_code": "VARCHAR(64)",
-            "card_level_requirement": "VARCHAR(32)",
-            "card_type_restriction": "VARCHAR(16)",
-            "country_code": "VARCHAR(16)",
-            "region_code": "VARCHAR(32)",
-        }
-        for column_name, column_type in nullable_columns.items():
-            if column_name in columns:
-                cursor.execute(f"ALTER TABLE wool_activities MODIFY COLUMN `{column_name}` {column_type} NULL")
-
-    def _migrate_user_cards_schema(self, cursor: Any) -> None:
-        columns = self._mysql_columns(cursor, "user_cards")
-        if "card_code" not in columns:
-            cursor.execute("ALTER TABLE user_cards ADD COLUMN card_code VARCHAR(64) NULL AFTER raw_data")
-            columns.add("card_code")
-        if "card_product" not in columns:
-            cursor.execute("ALTER TABLE user_cards ADD COLUMN card_product VARCHAR(255) NULL AFTER card_code")
-            columns.add("card_product")
-        if "card_product_code" in columns:
-            cursor.execute(
-                """
-                UPDATE user_cards
-                SET card_code = COALESCE(NULLIF(card_code, ''), NULLIF(card_product_code, ''))
-                WHERE card_code IS NULL OR card_code = ''
-                """
-            )
-            cursor.execute(
-                """
-                UPDATE user_cards
-                SET card_product = COALESCE(NULLIF(card_product, ''), NULLIF(card_product_code, ''))
-                WHERE card_product IS NULL OR card_product = ''
-                """
-            )
-        legacy_payload_columns = [
-            name
-            for name in (
-                "issuer_bank_code",
-                "country_code",
-                "region_code",
-                "card_network_code",
-                "card_product_code",
-                "card_level_code",
-                "card_type_code",
-            )
-            if name in columns
-        ]
-        if legacy_payload_columns:
-            json_args = ", ".join(f"'{name}', {name}" for name in legacy_payload_columns)
-            cursor.execute(
-                f"""
-                UPDATE user_cards
-                SET raw_data = JSON_OBJECT({json_args})
-                WHERE raw_data IS NULL OR raw_data = ''
-                """
-            )
-        for legacy_column in (
-            "issuer_bank_code",
-            "country_code",
-            "region_code",
-            "card_network_code",
-            "card_product_code",
-            "card_level_code",
-            "card_type_code",
-            "issuer_entity",
-            "issuer_group",
-            "card_network",
-            "card_type",
-            "card_level",
-        ):
-            if legacy_column in columns:
-                cursor.execute(f"ALTER TABLE user_cards DROP COLUMN `{legacy_column}`")
-        cursor.execute(
-            """
-            UPDATE user_cards
-            SET card_code = COALESCE(NULLIF(card_code, ''), NULLIF(card_product, ''), CONCAT('legacy_', id))
-            WHERE card_code IS NULL OR card_code = ''
-            """
+        return FileAsset(
+            id=row["id"],
+            storage_backend=row["storage_backend"],
+            bucket_name=row["bucket_name"],
+            object_key=row["object_key"],
+            file_category=row["file_category"],
+            original_filename=row["original_filename"],
+            content_type=row["content_type"],
+            size_bytes=int(row["size_bytes"]),
+            md5_hex=row["md5_hex"],
+            created_by=row["created_by"],
+            created_at=parse_datetime(row["created_at"]),
+            updated_at=parse_datetime(row["updated_at"]),
         )
-        self._drop_user_cards_card_code_foreign_keys(cursor)
-        cursor.execute("ALTER TABLE user_cards MODIFY COLUMN card_code VARCHAR(64) NOT NULL")
-        cursor.execute("ALTER TABLE user_cards MODIFY COLUMN card_product VARCHAR(255) NULL")
-        self._ensure_mysql_index(cursor, "user_cards", "idx_user_cards_lookup", "user_id, activity_type, card_code, is_deleted")
-        self._ensure_mysql_index(cursor, "user_cards", "idx_user_cards_user_updated", "user_id, is_deleted, updated_at")
 
-    @staticmethod
-    def _mysql_columns(cursor: Any, table_name: str) -> set[str]:
-        cursor.execute(f"SHOW COLUMNS FROM `{table_name}`")
-        return {row[0] for row in cursor.fetchall()}
+    # ------------------------------------------------------------------
+    # catalog
+    # ------------------------------------------------------------------
 
-    def _drop_user_cards_card_code_foreign_keys(self, cursor: Any) -> None:
-        cursor.execute(
+    def upsert_issuer(self, command: CreateIssuerCommand) -> Issuer:
+        now = utc_now()
+        self._execute(
             """
-            SELECT CONSTRAINT_NAME
-            FROM information_schema.KEY_COLUMN_USAGE
-            WHERE TABLE_SCHEMA = DATABASE()
-              AND TABLE_NAME = 'user_cards'
-              AND COLUMN_NAME = 'card_code'
-              AND REFERENCED_TABLE_NAME IS NOT NULL
-            """
-        )
-        for (constraint_name,) in cursor.fetchall():
-            cursor.execute(f"ALTER TABLE user_cards DROP FOREIGN KEY `{constraint_name}`")
-
-    @staticmethod
-    def _ensure_mysql_index(cursor: Any, table_name: str, index_name: str, columns_sql: str) -> None:
-        cursor.execute(
-            """
-            SELECT COUNT(*)
-            FROM information_schema.STATISTICS
-            WHERE TABLE_SCHEMA = DATABASE()
-              AND TABLE_NAME = %s
-              AND INDEX_NAME = %s
+            INSERT INTO issuers (code, name, country_code, is_active, created_at, updated_at)
+            VALUES (%s, %s, %s, 1, %s, %s)
+            ON DUPLICATE KEY UPDATE name = VALUES(name), country_code = VALUES(country_code),
+              updated_at = VALUES(updated_at)
             """,
-            (table_name, index_name),
+            (command.code, command.name, command.country_code, now, now),
         )
-        if int(cursor.fetchone()[0]) == 0:
-            cursor.execute(f"CREATE INDEX `{index_name}` ON `{table_name}` ({columns_sql})")
+        self._commit()
+        issuer = self.get_issuer(command.code)
+        if issuer is None:
+            raise KeyError(f"issuer {command.code} not found")
+        return issuer
 
-    def query_activity_candidates(self, activity_type: str, query_keys: list[tuple[str, str]]) -> list[dict[str, Any]]:
-        if not query_keys:
+    def get_issuer(self, code: str) -> Issuer | None:
+        row = self._fetch_one("SELECT * FROM issuers WHERE code = %s", (code,))
+        return None if row is None else self._to_issuer(row)
+
+    def list_issuers(self, include_inactive: bool = False) -> list[Issuer]:
+        sql = "SELECT * FROM issuers"
+        if not include_inactive:
+            sql += " WHERE is_active = 1"
+        sql += " ORDER BY name, code"
+        return [self._to_issuer(row) for row in self._fetch_all(sql)]
+
+    def upsert_card_product(self, command: CreateCardProductCommand) -> CardProduct:
+        now = utc_now()
+        self._execute(
+            """
+            INSERT INTO card_products
+              (code, display_name, alias, issuer_code, network_code, level_code, type_code, is_active, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s, %s)
+            ON DUPLICATE KEY UPDATE display_name = VALUES(display_name), alias = VALUES(alias),
+              issuer_code = VALUES(issuer_code),
+              network_code = VALUES(network_code), level_code = VALUES(level_code), type_code = VALUES(type_code),
+              updated_at = VALUES(updated_at)
+            """,
+            (
+                command.code,
+                command.display_name,
+                command.alias,
+                command.issuer_code,
+                command.network_code,
+                command.level_code,
+                command.type_code,
+                now,
+                now,
+            ),
+        )
+        self._commit()
+        product = self.get_card_product(command.code)
+        if product is None:
+            raise KeyError(f"card product {command.code} not found")
+        return product
+
+    def get_card_product(self, code: str) -> CardProduct | None:
+        row = self._fetch_one(
+            """
+            SELECT cp.*, i.name AS issuer_name
+            FROM card_products cp LEFT JOIN issuers i ON i.code = cp.issuer_code
+            WHERE cp.code = %s
+            """,
+            (code,),
+        )
+        return None if row is None else self._to_card_product(row)
+
+    def list_card_products(self, query: CardProductListQuery) -> CardProductListResult:
+        where = ["1 = 1"]
+        values: list[Any] = []
+        if not query.include_inactive:
+            where.append("cp.is_active = 1")
+        if query.issuer_code:
+            where.append("cp.issuer_code = %s")
+            values.append(query.issuer_code)
+        if query.network_code:
+            where.append("cp.network_code = %s")
+            values.append(query.network_code)
+        if query.keyword:
+            where.append("(cp.display_name LIKE %s OR cp.alias LIKE %s OR cp.code LIKE %s OR i.name LIKE %s)")
+            keyword = f"%{query.keyword.strip()}%"
+            values.extend([keyword, keyword, keyword, keyword])
+        where_sql = " AND ".join(where)
+        total_row = self._fetch_one(
+            f"""
+            SELECT COUNT(*) AS total FROM card_products cp
+            LEFT JOIN issuers i ON i.code = cp.issuer_code WHERE {where_sql}
+            """,
+            values,
+        )
+        total = int(total_row["total"]) if total_row else 0
+        offset = (query.page - 1) * query.page_size
+        rows = self._fetch_all(
+            f"""
+            SELECT cp.*, i.name AS issuer_name
+            FROM card_products cp LEFT JOIN issuers i ON i.code = cp.issuer_code
+            WHERE {where_sql}
+            ORDER BY cp.display_name, cp.code
+            LIMIT %s OFFSET %s
+            """,
+            [*values, query.page_size, offset],
+        )
+        return CardProductListResult(
+            items=[self._to_card_product(row) for row in rows],
+            total=total,
+            page=query.page,
+            page_size=query.page_size,
+        )
+
+    def list_card_products_by_codes(self, codes: list[str]) -> list[CardProduct]:
+        if not codes:
             return []
-        selects = ["SELECT %s AS key_type, %s AS key_value"]
-        selects.extend(["UNION ALL SELECT %s, %s"] * (len(query_keys) - 1))
-        params: list[Any] = []
-        for key_type, key_value in query_keys:
-            params.extend([key_type, key_value])
-        params.append(activity_type)
-        cursor = self.raw_connection.cursor(dictionary=True)
-        try:
-            cursor.execute(
-                f"""
-                SELECT ark.activity_id, COUNT(*) AS matched_key_count
-                FROM activity_recall_keys ark
-                JOIN (
-                  {' '.join(selects)}
-                ) AS user_keys
-                  ON ark.key_type = user_keys.key_type
-                 AND ark.key_value = user_keys.key_value
-                WHERE ark.activity_type = %s
-                GROUP BY ark.activity_id
-                ORDER BY matched_key_count DESC, ark.activity_id DESC
-                """,
-                params,
+        placeholders = ", ".join(["%s"] * len(codes))
+        rows = self._fetch_all(
+            f"""
+            SELECT cp.*, i.name AS issuer_name
+            FROM card_products cp LEFT JOIN issuers i ON i.code = cp.issuer_code
+            WHERE cp.code IN ({placeholders})
+            """,
+            codes,
+        )
+        return [self._to_card_product(row) for row in rows]
+
+    def create_card_request(self, command: CreateCardRequestCommand) -> CardRequest:
+        request_id = self._execute(
+            """
+            INSERT INTO card_requests (user_id, input_text, nickname, note, status, reviewed_by, reviewed_at, created_at)
+            VALUES (%s, %s, %s, %s, 'pending', NULL, NULL, %s)
+            """,
+            (command.user_id, command.input_text, command.nickname, command.note, utc_now()),
+        )
+        self._commit()
+        return self._must_card_request(request_id)
+
+    def list_card_requests(self, status: str | None = None, limit: int = 50) -> list[CardRequest]:
+        if status:
+            rows = self._fetch_all(
+                "SELECT * FROM card_requests WHERE status = %s ORDER BY id DESC LIMIT %s", (status, limit)
             )
-            return [_normalize_mysql_row(row) for row in cursor.fetchall()]
-        finally:
-            cursor.close()
+        else:
+            rows = self._fetch_all("SELECT * FROM card_requests ORDER BY id DESC LIMIT %s", (limit,))
+        return [self._to_card_request(row) for row in rows]
+
+    def review_card_request(
+        self, request_id: int, status: str, reviewed_by: str | None, reviewed_at: datetime
+    ) -> CardRequest:
+        self._execute(
+            "UPDATE card_requests SET status = %s, reviewed_by = %s, reviewed_at = %s WHERE id = %s",
+            (status, reviewed_by, reviewed_at, request_id),
+        )
+        self._commit()
+        return self._must_card_request(request_id)
+
+    # ------------------------------------------------------------------
+    # user cards
+    # ------------------------------------------------------------------
+
+    def create_user_card(self, command: CreateUserCardCommand) -> UserCard:
+        now = utc_now()
+        card_id = self._execute(
+            """
+            INSERT INTO user_cards
+              (user_id, product_code, nickname, created_at, updated_at, deleted_at)
+            VALUES (%s, %s, %s, %s, %s, NULL)
+            """,
+            (
+                command.user_id,
+                command.product_code,
+                command.nickname,
+                now,
+                now,
+            ),
+        )
+        self._commit()
+        card = self.get_user_card(card_id, command.user_id)
+        if card is None:
+            raise KeyError(f"user card {card_id} not found")
+        return card
+
+    def get_user_card(self, card_id: int, user_id: str) -> UserCard | None:
+        row = self._fetch_one(
+            f"{USER_CARD_SELECT} WHERE uc.id = %s AND uc.user_id = %s AND uc.deleted_at IS NULL",
+            (card_id, user_id),
+        )
+        return None if row is None else self._to_user_card(row)
+
+    def get_user_card_by_product(self, user_id: str, product_code: str) -> UserCard | None:
+        row = self._fetch_one(
+            f"{USER_CARD_SELECT} WHERE uc.user_id = %s AND uc.product_code = %s AND uc.deleted_at IS NULL",
+            (user_id, product_code),
+        )
+        return None if row is None else self._to_user_card(row)
+
+    def update_user_card(self, card_id: int, user_id: str, command: UpdateUserCardCommand) -> UserCard | None:
+        current = self.get_user_card(card_id, user_id)
+        if current is None:
+            return None
+        payload = {
+            key: value
+            for key, value in asdict(command).items()
+            if value is not None and key != "clear_nickname"
+        }
+        if command.clear_nickname:
+            payload["nickname"] = None
+        if payload:
+            payload["updated_at"] = utc_now()
+            assignments = ", ".join(f"{column} = %s" for column in payload)
+            self._execute(
+                f"UPDATE user_cards SET {assignments} WHERE id = %s AND user_id = %s AND deleted_at IS NULL",
+                [*payload.values(), card_id, user_id],
+            )
+            self._commit()
+        return self.get_user_card(card_id, user_id)
+
+    def delete_user_card(self, card_id: int, user_id: str, deleted_at: datetime) -> UserCard | None:
+        current = self.get_user_card(card_id, user_id)
+        if current is None:
+            return None
+        self._execute(
+            "UPDATE user_cards SET deleted_at = %s, updated_at = %s WHERE id = %s AND user_id = %s",
+            (deleted_at, deleted_at, card_id, user_id),
+        )
+        self._commit()
+        return current
+
+    def list_user_cards(self, query: UserCardListQuery) -> UserCardListResult:
+        where = ["uc.user_id = %s", "uc.deleted_at IS NULL"]
+        values: list[Any] = [query.user_id]
+        if query.issuer_code:
+            where.append("cp.issuer_code = %s")
+            values.append(query.issuer_code)
+        if query.network_code:
+            where.append("cp.network_code = %s")
+            values.append(query.network_code)
+        if query.type_code:
+            where.append("cp.type_code = %s")
+            values.append(query.type_code)
+        where_sql = " AND ".join(where)
+        total_row = self._fetch_one(
+            f"""
+            SELECT COUNT(*) AS total FROM user_cards uc
+            LEFT JOIN card_products cp ON cp.code = uc.product_code
+            WHERE {where_sql}
+            """,
+            values,
+        )
+        total = int(total_row["total"]) if total_row else 0
+        offset = (query.page - 1) * query.page_size
+        rows = self._fetch_all(
+            f"""
+            {USER_CARD_SELECT}
+            WHERE {where_sql}
+            ORDER BY uc.updated_at DESC, uc.id DESC
+            LIMIT %s OFFSET %s
+            """,
+            [*values, query.page_size, offset],
+        )
+        return UserCardListResult(
+            items=[self._to_user_card(row) for row in rows],
+            total=total,
+            page=query.page,
+            page_size=query.page_size,
+        )
+
+    def list_all_user_cards(self, user_id: str) -> list[UserCard]:
+        rows = self._fetch_all(
+            f"{USER_CARD_SELECT} WHERE uc.user_id = %s AND uc.deleted_at IS NULL ORDER BY uc.id",
+            (user_id,),
+        )
+        return [self._to_user_card(row) for row in rows]
+
+    # ------------------------------------------------------------------
+    # accounts
+    # ------------------------------------------------------------------
+
+    def create_account(self, command: CreateAccountCommand) -> Account:
+        now = utc_now()
+        self._execute(
+            """
+            INSERT INTO users
+              (user_uid, username, password_hash, email, email_verified, status, push_email_enabled,
+               push_min_value_amount, activity_submission_permission, pending_email,
+               pending_email_verified, closed_at, deleted_at, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s)
+            """,
+            (
+                command.user_uid,
+                command.username,
+                command.password_hash,
+                command.email,
+                command.email_verified,
+                command.status,
+                command.push_email_enabled,
+                command.push_min_value_amount,
+                command.activity_submission_permission,
+                command.pending_email,
+                command.pending_email_verified,
+                now,
+                now,
+            ),
+        )
+        self._commit()
+        account = self.get_account_by_user_uid(command.user_uid)
+        if account is None:
+            raise KeyError(f"account {command.user_uid} not found")
+        return account
+
+    def get_account_by_email(self, email: str) -> Account | None:
+        normalized = email.strip().lower()
+        row = self._fetch_one(
+            "SELECT * FROM users WHERE LOWER(email) = %s OR LOWER(pending_email) = %s LIMIT 1",
+            (normalized, normalized),
+        )
+        return None if row is None else self._to_account(row)
+
+    def get_account_by_user_uid(self, user_uid: str) -> Account | None:
+        row = self._fetch_one("SELECT * FROM users WHERE user_uid = %s", (user_uid,))
+        return None if row is None else self._to_account(row)
+
+    def get_account_by_username(self, username: str) -> Account | None:
+        row = self._fetch_one("SELECT * FROM users WHERE LOWER(username) = %s", (username.strip().lower(),))
+        return None if row is None else self._to_account(row)
+
+    def list_accounts(self, keyword: str, limit: int = 20) -> list[Account]:
+        if keyword:
+            pattern = f"%{keyword.strip()}%"
+            rows = self._fetch_all(
+                """
+                SELECT * FROM users
+                WHERE username LIKE %s OR email LIKE %s OR user_uid LIKE %s
+                ORDER BY updated_at DESC LIMIT %s
+                """,
+                (pattern, pattern, pattern, limit),
+            )
+        else:
+            rows = self._fetch_all("SELECT * FROM users ORDER BY updated_at DESC LIMIT %s", (limit,))
+        return [self._to_account(row) for row in rows]
+
+    def update_account(self, user_uid: str, command: UpdateAccountCommand) -> Account:
+        payload = {
+            key: value
+            for key, value in asdict(command).items()
+            if value is not None and key not in {"clear_pending_email", "clear_closed_at"}
+        }
+        if command.clear_pending_email:
+            payload["pending_email"] = None
+        if command.clear_closed_at:
+            payload["closed_at"] = None
+        payload["updated_at"] = utc_now()
+        assignments = ", ".join(f"{column} = %s" for column in payload)
+        self._execute(f"UPDATE users SET {assignments} WHERE user_uid = %s", [*payload.values(), user_uid])
+        self._commit()
+        account = self.get_account_by_user_uid(user_uid)
+        if account is None:
+            raise KeyError(f"account {user_uid} not found")
+        return account
+
+    def log_account_status_transition(
+        self,
+        user_uid: str,
+        from_status: int | None,
+        to_status: int,
+        reason_code: str,
+        operator_user_id: str | None,
+        created_at: datetime,
+    ) -> None:
+        self._execute(
+            """
+            INSERT INTO account_status_logs
+              (user_uid, from_status, to_status, reason_code, operator_user_id, created_at)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (user_uid, from_status, to_status, reason_code, operator_user_id, created_at),
+        )
+        self._commit()
+
+    def save_resend_webhook_event(
+        self,
+        svix_id: str,
+        svix_timestamp: str,
+        event_type: str,
+        resend_email_id: str | None,
+        payload: str,
+        received_at: datetime,
+    ) -> bool:
+        existing = self._fetch_one("SELECT id FROM resend_webhook_events WHERE svix_id = %s", (svix_id,))
+        if existing is not None:
+            return False
+        self._execute(
+            """
+            INSERT INTO resend_webhook_events
+              (svix_id, svix_timestamp, event_type, resend_email_id, payload, received_at)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (svix_id, svix_timestamp, event_type, resend_email_id, payload, received_at),
+        )
+        self._commit()
+        return True
+
+    def create_email_send_log(
+        self,
+        provider: str,
+        scene: str,
+        recipient_email: str,
+        recipient_email_masked: str,
+        subject: str | None,
+        status: str,
+        resend_email_id: str | None,
+        error_code: str | None,
+        error_message: str | None,
+        last_webhook_event: str | None,
+        created_at: datetime,
+    ) -> EmailSendLog:
+        log_id = self._execute(
+            """
+            INSERT INTO email_send_logs
+              (provider, scene, recipient_email, recipient_email_masked, subject, status, resend_email_id,
+               error_code, error_message, last_webhook_event, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                provider,
+                scene,
+                recipient_email,
+                recipient_email_masked,
+                subject,
+                status,
+                resend_email_id,
+                error_code,
+                error_message,
+                last_webhook_event,
+                created_at,
+                created_at,
+            ),
+        )
+        self._commit()
+        log = self.get_email_send_log(log_id)
+        if log is None:
+            raise KeyError(f"email log {log_id} not found")
+        return log
+
+    def update_email_send_log(
+        self,
+        email_log_id: int,
+        *,
+        status: str | None = None,
+        resend_email_id: str | None = None,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        last_webhook_event: str | None = None,
+        updated_at: datetime,
+    ) -> EmailSendLog:
+        payload: dict[str, Any] = {"updated_at": updated_at}
+        for key, value in (
+            ("status", status),
+            ("resend_email_id", resend_email_id),
+            ("error_code", error_code),
+            ("error_message", error_message),
+            ("last_webhook_event", last_webhook_event),
+        ):
+            if value is not None:
+                payload[key] = value
+        assignments = ", ".join(f"{column} = %s" for column in payload)
+        self._execute(
+            f"UPDATE email_send_logs SET {assignments} WHERE id = %s",
+            [*payload.values(), email_log_id],
+        )
+        self._commit()
+        log = self.get_email_send_log(email_log_id)
+        if log is None:
+            raise KeyError(f"email log {email_log_id} not found")
+        return log
+
+    def get_email_send_log(self, email_log_id: int) -> EmailSendLog | None:
+        row = self._fetch_one("SELECT * FROM email_send_logs WHERE id = %s", (email_log_id,))
+        return None if row is None else self._to_email_log(row)
+
+    def get_email_send_log_by_resend_email_id(self, resend_email_id: str) -> EmailSendLog | None:
+        row = self._fetch_one("SELECT * FROM email_send_logs WHERE resend_email_id = %s LIMIT 1", (resend_email_id,))
+        return None if row is None else self._to_email_log(row)
+
+    # ------------------------------------------------------------------
+    # auth
+    # ------------------------------------------------------------------
+
+    def create_auth_session(self, command: CreateAuthSessionCommand) -> AuthSession:
+        session_id = self._execute(
+            """
+            INSERT INTO auth_sessions
+              (session_token_hash, user_uid, session_type, status, created_at, expires_at, revoked_at,
+               last_seen_at, ip_address, user_agent)
+            VALUES (%s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s)
+            """,
+            (
+                command.session_token_hash,
+                command.user_uid,
+                command.session_type,
+                command.status,
+                utc_now(),
+                command.expires_at,
+                command.ip_address,
+                command.user_agent,
+            ),
+        )
+        self._commit()
+        return self._must_session(session_id)
+
+    def get_auth_session_by_token_hash(self, session_token_hash: str) -> AuthSession | None:
+        row = self._fetch_one("SELECT * FROM auth_sessions WHERE session_token_hash = %s", (session_token_hash,))
+        return None if row is None else self._to_session(row)
+
+    def touch_auth_session(self, session_id: int, last_seen_at: datetime) -> AuthSession:
+        self._execute("UPDATE auth_sessions SET last_seen_at = %s WHERE id = %s", (last_seen_at, session_id))
+        self._commit()
+        return self._must_session(session_id)
+
+    def revoke_auth_session(self, session_id: int, revoked_at: datetime) -> AuthSession:
+        self._execute(
+            "UPDATE auth_sessions SET revoked_at = %s, status = 'revoked' WHERE id = %s",
+            (revoked_at, session_id),
+        )
+        self._commit()
+        return self._must_session(session_id)
+
+    # ------------------------------------------------------------------
+    # conversions
+    # ------------------------------------------------------------------
+
+    def _replace_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
+        self._execute("DELETE FROM activity_cards WHERE activity_id = %s", (activity_id,))
+        unique_codes = list(dict.fromkeys(card_codes or []))
+        for code in unique_codes:
+            self._execute(
+                "INSERT INTO activity_cards (activity_id, product_code) VALUES (%s, %s)",
+                (activity_id, code),
+            )
+
+    def _to_activity(self, row: dict[str, Any]) -> Activity:
+        payload = dict(row)
+        payload["estimated_value_amount"] = (
+            float(payload["estimated_value_amount"]) if payload.get("estimated_value_amount") is not None else None
+        )
+        payload["card_codes"] = self.list_activity_cards(payload["id"])
+        return Activity(**payload)
+
+    def _to_issuer(self, row: dict[str, Any]) -> Issuer:
+        return Issuer(
+            code=row["code"],
+            name=row["name"],
+            country_code=row["country_code"],
+            is_active=int(row["is_active"]),
+            created_at=parse_datetime(row["created_at"]),
+            updated_at=parse_datetime(row["updated_at"]),
+        )
+
+    def _to_card_product(self, row: dict[str, Any]) -> CardProduct:
+        return CardProduct(
+            code=row["code"],
+            display_name=row["display_name"],
+            alias=row.get("alias"),
+            issuer_code=row["issuer_code"],
+            network_code=row["network_code"],
+            level_code=row["level_code"],
+            type_code=row["type_code"],
+            is_active=int(row["is_active"]),
+            created_at=parse_datetime(row["created_at"]),
+            updated_at=parse_datetime(row["updated_at"]),
+            issuer_name=row.get("issuer_name"),
+        )
+
+    def _to_card_request(self, row: dict[str, Any]) -> CardRequest:
+        return CardRequest(
+            id=row["id"],
+            user_id=row["user_id"],
+            input_text=row["input_text"],
+            nickname=row.get("nickname"),
+            note=row["note"],
+            status=row["status"],
+            reviewed_by=row["reviewed_by"],
+            reviewed_at=parse_datetime(row["reviewed_at"]),
+            created_at=parse_datetime(row["created_at"]),
+        )
+
+    def _to_user_card(self, row: dict[str, Any]) -> UserCard:
+        return UserCard(
+            id=row["id"],
+            user_id=row["user_id"],
+            product_code=row["product_code"],
+            nickname=row["nickname"],
+            created_at=parse_datetime(row["created_at"]),
+            updated_at=parse_datetime(row["updated_at"]),
+            deleted_at=parse_datetime(row["deleted_at"]),
+            alias=row.get("product_alias"),
+            product_name=row.get("product_name"),
+            issuer_code=row.get("issuer_code"),
+            issuer_name=row.get("issuer_name"),
+            network_code=row.get("network_code"),
+            level_code=row.get("level_code"),
+            type_code=row.get("type_code"),
+        )
+
+    def _to_account(self, row: dict[str, Any]) -> Account:
+        return Account(
+            id=row["id"],
+            user_uid=row["user_uid"],
+            username=row["username"],
+            password_hash=row["password_hash"],
+            email=row["email"],
+            email_verified=int(row["email_verified"]),
+            status=int(row["status"]),
+            push_email_enabled=int(row["push_email_enabled"]),
+            push_min_value_amount=(
+                float(row["push_min_value_amount"]) if row["push_min_value_amount"] is not None else None
+            ),
+            activity_submission_permission=row["activity_submission_permission"],
+            pending_email=row["pending_email"],
+            pending_email_verified=int(row["pending_email_verified"]),
+            closed_at=parse_datetime(row["closed_at"]),
+            deleted_at=parse_datetime(row["deleted_at"]),
+            created_at=parse_datetime(row["created_at"]),
+            updated_at=parse_datetime(row["updated_at"]),
+        )
+
+    def _to_email_log(self, row: dict[str, Any]) -> EmailSendLog:
+        return EmailSendLog(
+            id=row["id"],
+            provider=row["provider"],
+            scene=row["scene"],
+            recipient_email=row["recipient_email"],
+            recipient_email_masked=row["recipient_email_masked"],
+            subject=row["subject"],
+            status=row["status"],
+            resend_email_id=row["resend_email_id"],
+            error_code=row["error_code"],
+            error_message=row["error_message"],
+            last_webhook_event=row["last_webhook_event"],
+            created_at=parse_datetime(row["created_at"]),
+            updated_at=parse_datetime(row["updated_at"]),
+        )
+
+    def _to_session(self, row: dict[str, Any]) -> AuthSession:
+        return AuthSession(
+            id=row["id"],
+            session_token_hash=row["session_token_hash"],
+            user_uid=row["user_uid"],
+            session_type=row["session_type"],
+            status=row["status"],
+            created_at=parse_datetime(row["created_at"]),
+            expires_at=parse_datetime(row["expires_at"]),
+            revoked_at=parse_datetime(row["revoked_at"]),
+            last_seen_at=parse_datetime(row["last_seen_at"]),
+            ip_address=row["ip_address"],
+            user_agent=row["user_agent"],
+        )
+
+    def _must_card_request(self, request_id: int) -> CardRequest:
+        row = self._fetch_one("SELECT * FROM card_requests WHERE id = %s", (request_id,))
+        if row is None:
+            raise KeyError(f"card request {request_id} not found")
+        return self._to_card_request(row)
+
+    def _must_session(self, session_id: int) -> AuthSession:
+        row = self._fetch_one("SELECT * FROM auth_sessions WHERE id = %s", (session_id,))
+        if row is None:
+            raise KeyError(f"auth session {session_id} not found")
+        return self._to_session(row)
 
 
 def create_mysql_repository_from_env() -> MySQLRepository:
     try:
         import mysql.connector
-    except ImportError as error:
-        raise RuntimeError("mysql-connector-python is required when DATABASE_BACKEND=mysql") from error
-    connection = mysql.connector.connect(
-        host=_required_env("MYSQL_HOST", "127.0.0.1"),
-        port=int(_required_env("MYSQL_PORT", "3306")),
-        database=_required_env("MYSQL_DATABASE"),
-        user=_required_env("MYSQL_USER"),
-        password=_required_env("MYSQL_PASSWORD"),
-        charset=_required_env("MYSQL_CHARSET", "utf8mb4"),
-        autocommit=False,
-    )
-    return MySQLRepository(connection)
+    except ImportError as error:  # pragma: no cover - dependency guard
+        raise RuntimeError("mysql-connector-python is required for the mysql backend") from error
+
+    host = _required_env("MYSQL_HOST", "127.0.0.1")
+    port = int(_required_env("MYSQL_PORT", "3306"))
+    database = _required_env("MYSQL_DATABASE")
+    try:
+        connection = mysql.connector.connect(
+            host=host,
+            port=port,
+            database=database,
+            user=_required_env("MYSQL_USER"),
+            password=_required_env("MYSQL_PASSWORD"),
+            charset=os.getenv("MYSQL_CHARSET", "utf8mb4"),
+            autocommit=False,
+        )
+    except Exception as error:
+        raise RuntimeError(
+            f"cannot connect to MySQL at {host}:{port}/{database}: {error}. "
+            "Start MySQL, or run with --backend memory for a local in-memory instance."
+        ) from error
+    repository = MySQLRepository(connection)
+    repository.ensure_schema()
+    return repository
 
 
 def _required_env(name: str, default: str | None = None) -> str:
-    import os
-
     value = os.getenv(name, default)
-    if value is None or not value.strip():
-        raise RuntimeError(f"{name} is required")
+    if not value:
+        raise RuntimeError(f"{name} must be configured for the mysql backend")
     return value
 
 
-def _load_mysql_schema_sql() -> str:
-    schema_path = Path(__file__).resolve().parents[1] / "docs" / "mysql-schema.sql"
-    sql = schema_path.read_text(encoding="utf-8")
-    sql = re.sub(r"CREATE DATABASE IF NOT EXISTS .*?;\s*", "", sql, flags=re.IGNORECASE | re.DOTALL)
-    sql = re.sub(r"USE\s+`?\w+`?\s*;\s*", "", sql, flags=re.IGNORECASE)
-    return sql
-
-
-def _split_mysql_statements(sql: str) -> list[str]:
+def split_statements(sql: str) -> list[str]:
     statements: list[str] = []
-    current: list[str] = []
-    in_single = False
-    in_double = False
-    previous = ""
-    for char in sql:
-        if char == "'" and not in_double and previous != "\\":
-            in_single = not in_single
-        elif char == '"' and not in_single and previous != "\\":
-            in_double = not in_double
-        if char == ";" and not in_single and not in_double:
-            statement = "".join(current).strip()
+    buffer: list[str] = []
+    for line in sql.splitlines():
+        if line.strip().startswith("--"):
+            continue
+        buffer.append(line)
+        if line.strip().endswith(";"):
+            statement = "\n".join(buffer).strip().rstrip(";").strip()
             if statement:
                 statements.append(statement)
-            current = []
-        else:
-            current.append(char)
-        previous = char
-    tail = "".join(current).strip()
+            buffer = []
+    tail = "\n".join(buffer).strip().rstrip(";").strip()
     if tail:
         statements.append(tail)
     return statements
 
 
-def _translate_sqlite_sql(sql: str) -> str:
-    translated = sql.strip()
-    translated = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT IGNORE INTO", translated, flags=re.IGNORECASE)
-    translated = _translate_upsert(translated)
-    return translated.replace("?", "%s")
-
-
-def _translate_upsert(sql: str) -> str:
-    if "ON CONFLICT" not in sql.upper():
-        return sql
-    sql = re.sub(
-        r"ON CONFLICT\(code\) DO UPDATE SET\s+"
-        r"issuer_code = excluded\.issuer_code,\s+"
-        r"issuer_group = excluded\.issuer_group,\s+"
-        r"display_name = excluded\.display_name,\s+"
-        r"normalized_key = excluded\.normalized_key,\s+"
-        r"network_code = excluded\.network_code,\s+"
-        r"country_code = excluded\.country_code,\s+"
-        r"region_code = excluded\.region_code,\s+"
-        r"card_level_code = excluded\.card_level_code,\s+"
-        r"card_type_code = excluded\.card_type_code,\s+"
-        r"is_active = 1,\s+"
-        r"updated_at = excluded\.updated_at",
-        (
-            "ON DUPLICATE KEY UPDATE "
-            "issuer_code = VALUES(issuer_code), "
-            "issuer_group = VALUES(issuer_group), "
-            "display_name = VALUES(display_name), "
-            "normalized_key = VALUES(normalized_key), "
-            "network_code = VALUES(network_code), "
-            "country_code = VALUES(country_code), "
-            "region_code = VALUES(region_code), "
-            "card_level_code = VALUES(card_level_code), "
-            "card_type_code = VALUES(card_type_code), "
-            "is_active = 1, "
-            "updated_at = VALUES(updated_at)"
-        ),
-        sql,
-        flags=re.IGNORECASE,
-    )
-    sql = re.sub(
-        r"ON CONFLICT\(target_type, normalized_alias\) DO UPDATE SET\s+"
-        r"target_code = excluded\.target_code,\s+"
-        r"alias_text = excluded\.alias_text,\s+"
-        r"created_by = excluded\.created_by",
-        (
-            "ON DUPLICATE KEY UPDATE "
-            "target_code = VALUES(target_code), "
-            "alias_text = VALUES(alias_text), "
-            "created_by = VALUES(created_by)"
-        ),
-        sql,
-        flags=re.IGNORECASE,
-    )
-    sql = re.sub(
-        r"ON CONFLICT\(target_type, normalized_input\) DO UPDATE SET\s+"
-        r"input_text = excluded\.input_text,\s+"
-        r"occurrence_count = card_catalog_candidates\.occurrence_count \+ 1,\s+"
-        r"last_seen_at = excluded\.last_seen_at,\s+"
-        r"last_source = excluded\.last_source",
-        (
-            "ON DUPLICATE KEY UPDATE "
-            "input_text = VALUES(input_text), "
-            "occurrence_count = card_catalog_candidates.occurrence_count + 1, "
-            "last_seen_at = VALUES(last_seen_at), "
-            "last_source = VALUES(last_source)"
-        ),
-        sql,
-        flags=re.IGNORECASE,
-    )
-    sql = re.sub(
-        r"ON CONFLICT\(dict_type, code\) DO UPDATE SET\s+"
-        r"display_name = excluded\.display_name,\s+"
-        r"is_active = 1,\s+"
-        r"updated_at = excluded\.updated_at",
-        "ON DUPLICATE KEY UPDATE display_name = VALUES(display_name), is_active = 1, updated_at = VALUES(updated_at)",
-        sql,
-        flags=re.IGNORECASE,
-    )
-    if "ON CONFLICT" in sql.upper():
-        raise RuntimeError(f"unsupported sqlite upsert for MySQL: {sql}")
-    return sql
-
-
-def _normalize_mysql_param(value: Any) -> Any:
-    if isinstance(value, str) and _looks_like_iso_datetime(value):
-        parsed = datetime.fromisoformat(value)
-        if parsed.tzinfo is not None:
-            parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-        return parsed
-    return value
-
-
-def _normalize_mysql_row(row: dict[str, Any]) -> dict[str, Any]:
-    normalized = dict(row)
-    for key, value in list(normalized.items()):
-        if isinstance(value, datetime):
-            normalized[key] = value.replace(tzinfo=timezone.utc).isoformat(timespec="milliseconds")
-        elif isinstance(value, Decimal):
-            normalized[key] = float(value)
-    return normalized
-
-
-def _looks_like_iso_datetime(value: str) -> bool:
-    if "T" not in value and not re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", value):
-        return False
-    try:
-        datetime.fromisoformat(value)
-    except ValueError:
-        return False
-    return True

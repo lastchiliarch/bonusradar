@@ -47,7 +47,7 @@ function badgeClass(lifecycleStatus) {
 }
 
 async function loadCurrentAccount() {
-  const response = await fetchJson("/api/auth/me");
+  const response = await fetchJson("/api/account/profile");
   if (response.ok && response.data?.status_label === "active" && response.data?.user_uid) {
     persistAccountContext(response.data);
     return response.data;
@@ -79,7 +79,9 @@ function detailFallback(activity, value, authedFallback = "-") {
 async function renderActivity(activity, currentAccount) {
   document.getElementById("public-title").textContent = activity.title || "活动详情";
   document.getElementById("public-subtitle").textContent =
-    `${activity.issuer_bank_name || activity.issuer_bank_code} / ${activity.card_network_name || activity.card_network_code}`;
+    [activity.issuer_bank_name || activity.issuer_bank_code, activity.country_code, activity.region_code]
+      .filter(Boolean)
+      .join(" / ") || "-";
   document.getElementById("public-hero-summary").classList.remove("hidden");
   document.getElementById("public-event-type").textContent = activity.event_type_label || "-";
   const cardRule =
@@ -137,6 +139,10 @@ function renderEstimatedValueBadge(amount) {
   return `<span class="value-badge detail-value-badge">${escapeHtml(formatEstimatedValue(amount))}</span>`;
 }
 
+function activityDetailCardLabel(card) {
+  return card.alias || card.product_name || card.product_code || "这张卡";
+}
+
 async function renderCardMatchHint(activity, currentAccount) {
   const panel = document.getElementById("public-card-match-panel");
   const title = document.getElementById("public-card-match-title");
@@ -157,22 +163,15 @@ async function renderCardMatchHint(activity, currentAccount) {
     copy.textContent = "先去添加一张卡，后面判断这类活动是否适合你会更快。";
     return;
   }
-  const exactMatches = cards.filter((card) => (
-    card.issuer_bank_code === activity.issuer_bank_code &&
-    (!activity.card_network_code || card.card_network_code === activity.card_network_code)
-  ));
-  if (exactMatches.length) {
+  const sameIssuer = cards.filter((card) => card.issuer_code && card.issuer_code === activity.issuer_bank_code);
+  if (sameIssuer.length) {
     title.textContent = "你已经有可能适配这条活动的卡";
-    copy.textContent = `优先关注 ${exactMatches[0].alias || exactMatches[0].card_product_label || exactMatches[0].card_product_code || "这张卡"}，它和当前活动的银行/卡组织条件更接近。`;
+    copy.textContent = `优先关注 ${activityDetailCardLabel(sameIssuer[0])}，它和当前活动的发卡行一致。`;
     return;
   }
-  const partialMatches = cards.filter((card) => (
-    card.issuer_bank_code === activity.issuer_bank_code ||
-    card.card_network_code === activity.card_network_code
-  ));
-  if (partialMatches.length) {
-    title.textContent = "你有部分接近条件的卡";
-    copy.textContent = `像 ${partialMatches[0].alias || partialMatches[0].card_product_label || partialMatches[0].card_product_code || "这张卡"} 这类卡值得重点看看，但最好再确认完整活动限制。`;
+  if (cards.length) {
+    title.textContent = "暂时没找到同发卡行的卡";
+    copy.textContent = `你持有的 ${activityDetailCardLabel(cards[0])} 不属于这家银行，仍然可以先看完整规则确认是否适用。`;
     return;
   }
   title.textContent = "暂时没找到明显匹配的卡";

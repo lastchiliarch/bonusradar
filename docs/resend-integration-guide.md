@@ -16,7 +16,6 @@
 - [app/account_support.py](/Users/siconghuang/src/bonusradar/app/account_support.py)
 - [app/service.py](/Users/siconghuang/src/bonusradar/app/service.py)
 - [app/http_app.py](/Users/siconghuang/src/bonusradar/app/http_app.py)
-- [app/sqlite_repository.py](/Users/siconghuang/src/bonusradar/app/sqlite_repository.py)
 
 ## 2. 你需要提供的信息
 
