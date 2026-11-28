@@ -15,7 +15,8 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Mapping
+from dataclasses import dataclass
+from typing import Any, Iterable, Mapping
 
 ALL = "ALL"
 
@@ -59,6 +60,18 @@ MAX_REGION_TOKEN_LEN = 12
 
 class ActivityRowError(ValueError):
     """行数据不满足契约。"""
+
+
+@dataclass(frozen=True)
+class RejectedRow:
+    """一条没通过校验的行，带上全部错误原因。
+
+    填充流程应当把它写进 ``activity_rejected`` 表，而不是丢掉——静默丢弃会让
+    「活动明明填了却没上线」变成一个无法排查的故障。
+    """
+
+    payload: Mapping[str, Any]
+    errors: tuple[str, ...]
 
 
 def _as_list(value: Any, default: str) -> list[str]:
@@ -221,3 +234,18 @@ def coerce_activity_row(row: Mapping[str, Any], now: int | None = None) -> dict[
         "end_time": int(row["end_time"]),
         "raw_json": _as_dict(row.get("raw_json")),
     }
+
+
+def split_valid_rows(
+    rows: Iterable[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], list[RejectedRow]]:
+    """一次分出「可入库」和「被拒」两类，被拒的带全部错误原因。"""
+    valid: list[dict[str, Any]] = []
+    rejected: list[RejectedRow] = []
+    for row in rows:
+        errors = validate_activity_row(row)
+        if errors:
+            rejected.append(RejectedRow(payload=dict(row), errors=tuple(errors)))
+            continue
+        valid.append(coerce_activity_row(row))
+    return valid, rejected

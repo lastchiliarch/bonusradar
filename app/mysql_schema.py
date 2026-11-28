@@ -276,6 +276,63 @@ CREATE TABLE IF NOT EXISTS `auth_sessions` (
   UNIQUE KEY `uniq_auth_sessions_token` (`session_token_hash`),
   KEY `idx_auth_sessions_user` (`user_uid`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- 活动检索模型（新格式，不迁移 old wool_activities 的历史数据）
+--
+-- 地区的三个 JSON 列对应三个不同的约束主体，不可互换：
+--   issue_regions    = 卡在哪发（约束卡）
+--   regions          = 人在哪（约束人）
+--   merchant_regions = 店在哪（软约束，命中后只提示）
+-- 集合列一律用 ["ALL"] 表示不限，禁止空数组（索引里空数组不产生 term）。
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `activity` (
+  `id` BIGINT UNSIGNED NOT NULL,
+  `group_id` VARCHAR(64) NOT NULL,
+  `title` VARCHAR(255) NOT NULL,
+  `status` TINYINT NOT NULL DEFAULT 1,
+  `merchants` JSON NOT NULL,
+  `countries` JSON NOT NULL,
+  `regions` JSON NOT NULL,
+  `issue_regions` JSON NOT NULL,
+  `merchant_regions` JSON NOT NULL,
+  `banks` JSON NOT NULL,
+  `networks` JSON NOT NULL,
+  `card_types` JSON NOT NULL,
+  `product_ids` JSON NOT NULL,
+  `min_level_weight` INT NOT NULL DEFAULT 0,
+  `threshold_amount` DECIMAL(12,2) NOT NULL DEFAULT 0,
+  `discount_amount` DECIMAL(12,2) NOT NULL DEFAULT 0,
+  `discount_max` DECIMAL(12,2) DEFAULT NULL,
+  `monthly_value` DECIMAL(12,2) DEFAULT NULL,
+  `reward_form` VARCHAR(24) NOT NULL DEFAULT 'discount',
+  `frequency` VARCHAR(16) NOT NULL DEFAULT 'once',
+  `max_times` INT NOT NULL DEFAULT 1,
+  `audience` VARCHAR(16) NOT NULL DEFAULT 'all',
+  `quota_status` VARCHAR(12) NOT NULL DEFAULT 'unknown',
+  `quota_checked_at` DATETIME(3) DEFAULT NULL,
+  `start_time` BIGINT NOT NULL,
+  `end_time` BIGINT NOT NULL,
+  `raw_json` JSON NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  `updated_at` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_activity_status_time` (`status`, `end_time`),
+  KEY `idx_activity_group` (`group_id`),
+  KEY `idx_activity_updated` (`updated_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 不合格行落这里，而不是静默丢弃。填充流程先跑 activity_row.validate。
+CREATE TABLE IF NOT EXISTS `activity_rejected` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `source_id` VARCHAR(64) DEFAULT NULL,
+  `payload` JSON NOT NULL,
+  `errors` JSON NOT NULL,
+  `created_at` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_activity_rejected_source` (`source_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 """
 
 

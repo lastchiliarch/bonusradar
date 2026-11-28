@@ -209,51 +209,43 @@ WHERE a.lifecycle_status = 130
 > 历史方案（单字段 `regions` + 一列 `region_semantics`）已废弃：它在 9 条真实活动 × 7 个
 > 画像上产生 3 处错误（2 处漏报异地办卡、1 处误报跨城代充），三主体方案 0 处。
 
-### 5.3 表结构变更
+### 5.3 表结构：新表 `activity`，**不迁移旧数据**
 
-**字段新增**
+已确认：**不做 `wool_activities` → `activity` 的数据迁移，直接启用新格式。**
+历史活动留在旧表只读，新表是唯一写入源。
+
+DDL 在 `app/mysql_schema.py`（`CREATE TABLE activity` / `activity_rejected`），
+`docs/mysql-schema.sql` 同步。关键列：
 
 ```sql
--- 用户地区（人侧）
+CREATE TABLE `activity` (
+  id, group_id, title, status,
+  merchants, countries,
+  regions,          -- 人在哪
+  issue_regions,    -- 卡在哪发
+  merchant_regions, -- 店在哪（软约束）
+  banks, networks, card_types, product_ids,
+  min_level_weight,
+  threshold_amount, discount_amount, discount_max, monthly_value,
+  reward_form, frequency, max_times,
+  audience, quota_status, quota_checked_at,
+  start_time, end_time,          -- unix 秒
+  raw_json, created_at, updated_at
+);
+```
+
+用户侧仍需要两个字段：
+
+```sql
 ALTER TABLE `users`
   ADD `province_code` VARCHAR(12) DEFAULT NULL,
   ADD `city_code` VARCHAR(12) DEFAULT NULL;
 
--- 卡的发卡地（卡侧）
 ALTER TABLE `user_cards`
-  ADD `issue_region` VARCHAR(12) DEFAULT NULL;  -- 省或市，NULL = 未填（回退到持卡城市，降级）
-
--- 活动侧三个地区约束
-ALTER TABLE `wool_activities`
-  ADD `issue_regions` JSON DEFAULT NULL,         -- ["HA"] 或 ["ALL"]：卡的发行地
-  ADD `merchant_regions` JSON DEFAULT NULL,      -- ["WH","HG",...] 或 ["ALL"]：商户所在地（软）;
-  -- regions 列复用已有，语义收窄为「人的所在地」
-
--- 奖励结构化
-ALTER TABLE `wool_activities`
-  ADD `reward_form` VARCHAR(16) DEFAULT NULL,        -- cashback|instant_discount|threshold_discount|points|miles|coupon|lottery|gift
-  ADD `reward_cash` DECIMAL(10,2) DEFAULT NULL,      -- 固定类单次面值
-  ADD `expected_value` DECIMAL(10,2) DEFAULT NULL,   -- 抽奖类期望值（唯一合法口径）
-  ADD `spend_threshold` DECIMAL(12,2) DEFAULT NULL,  -- 门槛消费额
-  ADD `reward_rate_pct` DECIMAL(6,3) DEFAULT NULL,   -- 派生
-  ADD `frequency` VARCHAR(16) DEFAULT NULL,          -- daily|weekly|monthly|campaign|once
-  ADD `max_times_per_period` INT DEFAULT NULL,
-  ADD `monthly_value_amount` DECIMAL(12,2) DEFAULT NULL,  -- 派生
-  ADD `quota_status` VARCHAR(12) NOT NULL DEFAULT 'unknown',  -- unknown|fresh|tight|gone
-  ADD `quota_checked_at` DATETIME(3) DEFAULT NULL,
-  ADD `need_enroll` TINYINT NOT NULL DEFAULT 0,
-  ADD `need_invite` TINYINT NOT NULL DEFAULT 0,
-  ADD `need_location_change` TINYINT NOT NULL DEFAULT 0,
-  ADD `risk_level` VARCHAR(12) NOT NULL DEFAULT 'low',  -- low|medium|high
-  ADD `stack_group` VARCHAR(32) DEFAULT NULL;           -- 同组互斥，跨组可叠
+  ADD `issue_region` VARCHAR(12) DEFAULT NULL;  -- 省或市；NULL = 用户没填，不做发卡地约束
 ```
 
-**字段收敛（破坏性，放最后一步）**
-
-```sql
--- region_code / country_code / card_network_code / card_type_restriction / card_level_requirement 停用
--- 先保留列 1 个版本做回滚，代码层不再写入/读取
-```
+> 旧表上的 `region_code` / `card_network_code` / `card_level_requirement` 等字段不再演进。
 
 ### 5.3b 枚举定义（与现有 `app/models.py` 风格一致）
 
@@ -388,7 +380,35 @@ cursor  = base64url({mv, th, gid})
 
 用 keyset 而不是 offset，是为了翻页期间新活动上线时不会漏项或重复。
 
-### 6.5 开关
+### 6.5 标题关键词（中文）
+
+tantivy 没有内置中文分词，默认分词器会把中文当一个整词。这里用 ngram 分词器：
+
+```python
+analyzer = tantivy.TextAnalyzerBuilder(tantivy.Tokenizer.ngram()).build()
+index.register_tokenizer("cjk_ngram", analyzer)   # 必须在建索引前注册
+```
+
+* 索引侧：`title` 字段用 `cjk_ngram`；
+* 查询侧：`MatchContext(keyword="立减")` → 用同一个 analyzer 切 token → 多 token OR 成 Must 子句。
+
+验证：`立减` 命中「满1000立减50」和「1元购50元微信立减金」，不命中「随机减」。
+已知局限：数字串（`满1000`）会被切成多个 token，OR 之后偏宽，所以关键词只做**可选过滤**，不作为唯一排序依据。
+
+### 6.6 不合格行去哪
+
+`split_valid_rows(rows)` 返回 `(valid, rejected)`，`rejected` 带完整 payload 与错误原因。
+重载时记一条汇总日志；填充流程应当把 rejected 写进 `activity_rejected` 表：
+
+```sql
+CREATE TABLE `activity_rejected` (
+  id, source_id, payload JSON, errors JSON, created_at
+);
+```
+
+静默丢弃是运维事故的主要来源——「活动填了却没上线」必须能查到原因。
+
+### 6.7 开关
 
 ```env
 ACTIVITY_INDEX_ENABLED=1              # 默认关闭，未建表时不启轮询

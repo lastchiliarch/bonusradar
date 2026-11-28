@@ -313,6 +313,31 @@ class ActivityMatchEngineTest(unittest.TestCase):
         self.assertNotIn("g_cib_welcome", old_user)
         self.assertIn("g_cib_fuel", old_user, "audience=ALL 的活动对所有人可见")
 
+    # -- 中文关键词 -------------------------------------------------------
+
+    def test_chinese_keyword_filters_title(self):
+        cards = build_cards("SH", ["ICBC_PLATINUM", "ABC_PLATINUM"])
+        everything = set(self.groups(cards))
+        hit = set(self.groups(cards, keyword="立减"))
+        self.assertIn("g_abc_up", hit, "「满1000立减50」应命中「立减」")
+        self.assertIn("g_icbc_sh", hit, "「1元购50元微信立减金」应命中「立减」")
+        self.assertNotIn("g_icbc_ali", hit, "「随机减」不含「立减」")
+        self.assertLess(len(hit), len(everything))
+
+    def test_chinese_keyword_multi_char(self):
+        cards = build_cards("WH", ["CEB_PLATINUM", "CIB_PLATINUM"])
+        hit = set(self.groups(cards, keyword="中石油"))
+        self.assertIn("g_ceb_wh", hit)
+        self.assertIn("g_cib_fuel", hit)
+
+    def test_keyword_without_match_returns_empty(self):
+        cards = build_cards("SH", ["ICBC_PLATINUM"])
+        self.assertEqual(self.groups(cards, keyword="不存在的词"), [])
+
+    def test_empty_keyword_is_ignored(self):
+        cards = build_cards("SH", ["ICBC_PLATINUM"])
+        self.assertEqual(self.groups(cards), self.groups(cards, keyword="   "))
+
     # -- 分页 -------------------------------------------------------------
 
     def test_pagination_walks_all_groups_without_duplicates(self):

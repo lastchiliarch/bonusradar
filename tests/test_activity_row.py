@@ -7,7 +7,9 @@ import unittest
 
 from app.activity_row import (
     ActivityRowError,
+    RejectedRow,
     coerce_activity_row,
+    split_valid_rows,
     validate_activity_row,
 )
 
@@ -97,6 +99,24 @@ class ActivityRowContractTest(unittest.TestCase):
         self.assertEqual(row["reward_form"], "lottery")
         # 日限1次 × 30 天 × 期望值 6 元；max_times 是「每个周期内次数」，不是「一个月总次数」
         self.assertEqual(row["monthly_value"], 180.0)
+
+
+class SplitValidRowsTest(unittest.TestCase):
+    def test_splits_and_keeps_reasons(self):
+        bad_enum = dict(BASE, id=2, audience="vip")
+        bad_time = dict(BASE, id=3, start_time=100, end_time=50)
+        valid, rejected = split_valid_rows([dict(BASE, id=1), bad_enum, bad_time])
+        self.assertEqual([row["id"] for row in valid], [1])
+        self.assertEqual(len(rejected), 2)
+        self.assertIsInstance(rejected[0], RejectedRow)
+        self.assertTrue(any("audience" in e for e in rejected[0].errors))
+        self.assertTrue(any("end_time" in e for e in rejected[1].errors))
+
+    def test_bad_row_is_not_dropped_silently(self):
+        """被拒的行必须带着原始 payload，才能落进 activity_rejected 排查。"""
+        _, rejected = split_valid_rows([dict(BASE, id=9, title="")])
+        self.assertEqual(rejected[0].payload["id"], 9)
+        self.assertTrue(rejected[0].errors)
 
 
 if __name__ == "__main__":

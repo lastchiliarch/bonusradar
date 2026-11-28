@@ -35,10 +35,13 @@ import time
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
-from .activity_row import ALL, ActivityRowError, coerce_activity_row
+from .activity_row import ALL, ActivityRowError, coerce_activity_row, split_valid_rows
 
 #: 单卡召回的硬上限。命中数触顶说明索引规模已超出内存粗排的适用范围。
 SEARCH_LIMIT = 500
+
+#: 标题关键词检索用的分词器名：ngram 对中文友好（"立减""里程"都能切出来）
+TITLE_TOKENIZER = "cjk_ngram"
 
 #: 仍可参与的名额状态；``GONE`` 在索引层直接排除
 ACTIVE_QUOTA_STATUSES = ("FRESH", "TIGHT", "UNKNOWN")
@@ -111,6 +114,8 @@ class MatchContext:
     #: 这笔交易发生在哪个地区（省或市）。只用于校验 ``merchant_regions`` 软约束。
     merchant_region: str | None = None
     pay_amount: float | None = None
+    #: 标题关键词（如「立减」「里程」「加油」），空则不过滤
+    keyword: str | None = None
     audience_tags: frozenset[str] = frozenset({"EXISTING"})
     now_ts: int | None = None
     tz_offset_hours: int = 8
@@ -131,6 +136,7 @@ class ActivitySnapshot:
     activity_map: dict[int, dict[str, Any]]
     built_at: int
     row_count: int
+    title_analyzer: Any = None
 
 
 # ---------------------------------------------------------------------------
@@ -191,6 +197,7 @@ class ActivityMatchEngine:
             builder.add_text_field(name, tokenizer_name="raw")
         builder.add_unsigned_field("min_level_weight", fast=True, indexed=True)
         builder.add_unsigned_field("status", fast=True, indexed=True)
+        builder.add_text_field("title", tokenizer_name=TITLE_TOKENIZER)
         builder.add_float_field("threshold_amount", fast=True, indexed=True)
         builder.add_float_field("discount_amount", fast=True, indexed=True)
         builder.add_float_field("monthly_value", fast=True, indexed=True)
@@ -208,19 +215,25 @@ class ActivityMatchEngine:
         with self._reload_lock:
             schema = self._build_schema(tantivy)
             index = tantivy.Index(schema)
+            title_analyzer = self._register_title_tokenizer(tantivy, index)
             writer = index.writer(heap_size=30_000_000)
 
             activity_map: dict[int, dict[str, Any]] = {}
             now = int(time.time())
-            for row in rows:
-                normalized = self._normalize_row(row, now)
-                if normalized is None:
-                    continue
+            valid_rows, rejected = split_valid_rows(rows)
+            if rejected:
+                logger.warning(
+                    "activity.reload.rejected count=%d first_errors=%s",
+                    len(rejected),
+                    list(rejected[0].errors)[:3],
+                )
+            for normalized in valid_rows:
                 doc_id = normalized["id"]
                 activity_map[doc_id] = normalized
 
                 doc = tantivy.Document()
                 doc.add_unsigned("id", doc_id)
+                doc.add_text("title", normalized["title"])
                 for name in (
                     "merchants",
                     "countries",
@@ -255,6 +268,7 @@ class ActivityMatchEngine:
                 activity_map=activity_map,
                 built_at=now,
                 row_count=len(activity_map),
+                title_analyzer=title_analyzer,
             )
             self._reload_count += 1
             self._last_reload_ms = (time.perf_counter() - started) * 1000
@@ -266,13 +280,11 @@ class ActivityMatchEngine:
             return len(activity_map)
 
     @staticmethod
-    def _normalize_row(row: Mapping[str, Any], now: int) -> dict[str, Any] | None:
-        """规范一行；不满足契约时记日志并跳过，不打断整批重载。"""
-        try:
-            return coerce_activity_row(row, now)
-        except ActivityRowError as exc:
-            logger.warning("activity.row.skipped reason=invalid detail=%s", exc)
-            return None
+    def _register_title_tokenizer(tantivy: Any, index: Any) -> Any:
+        """ngram 分词器必须在建索引前注册，否则标题检索会静默 0 命中。"""
+        analyzer = tantivy.TextAnalyzerBuilder(tantivy.Tokenizer.ngram()).build()
+        index.register_tokenizer(TITLE_TOKENIZER, analyzer)
+        return analyzer
 
     # -- 查询 ------------------------------------------------------------
 
@@ -325,6 +337,10 @@ class ActivityMatchEngine:
             must.append(
                 (tantivy.Occur.Must, self._any_or_all(tantivy, schema, "merchants", [ctx.merchant.upper()]))
             )
+
+        title_clause = self._build_title_query(tantivy, snap, ctx.keyword)
+        if title_clause is not None:
+            must.append((tantivy.Occur.Must, title_clause))
 
         must.append(
             (
@@ -383,6 +399,21 @@ class ActivityMatchEngine:
         )
 
         return tantivy.Query.boolean_query(must)
+
+    @staticmethod
+    def _build_title_query(tantivy: Any, snap: ActivitySnapshot, keyword: str | None) -> Any | None:
+        """把关键词切成 ngram token 后做 OR，与索引侧用同一个分词器。"""
+        keyword = (keyword or "").strip()
+        if not keyword or snap.title_analyzer is None:
+            return None
+        tokens = sorted(
+            {tok.strip() for tok in snap.title_analyzer.analyze(keyword) if len(tok.strip()) >= 2}
+        )
+        if not tokens:
+            return None
+        return tantivy.Query.boolean_query(
+            [(tantivy.Occur.Should, tantivy.Query.term_query(snap.schema, "title", tok)) for tok in tokens]
+        )
 
     def match(self, ctx: MatchContext) -> list[dict[str, Any]]:
         """用用户全部卡片召回，按 group 聚合后返回全部结果。"""
