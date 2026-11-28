@@ -4,3 +4,4 @@ httpx==0.28.1
 python-multipart==0.0.22
 cos-python-sdk-v5==1.9.38
 mysql-connector-python==9.5.0
+tantivy==0.27.0

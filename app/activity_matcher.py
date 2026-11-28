@@ -27,6 +27,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
 import threading
 import time
@@ -383,7 +385,42 @@ class ActivityMatchEngine:
         return tantivy.Query.boolean_query(must)
 
     def match(self, ctx: MatchContext) -> list[dict[str, Any]]:
-        """用用户全部卡片召回，按 group 聚合后返回。"""
+        """用用户全部卡片召回，按 group 聚合后返回全部结果。"""
+        return self._collect(ctx)
+
+    def match_page(
+        self,
+        ctx: MatchContext,
+        page_size: int = 20,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """分页版本。
+
+        ``group`` 聚合会让「取前 N 条」的数量不确定（N 条命中可能聚合成 N-6 条），
+        所以这里先聚合再切片，游标是 keyset（月化价值, 门槛, group_id），
+        而不是 offset——翻页期间新活动上线也不会漏或重复。
+        """
+        items = self._collect(ctx)
+        start = 0
+        if cursor:
+            key = _decode_cursor(cursor)
+            while start < len(items) and _sort_key(items[start]) <= key:
+                start += 1
+        size = max(1, page_size)
+        window = items[start : start + size]
+        next_cursor = None
+        if start + size < len(items) and window:
+            next_cursor = _encode_cursor(_sort_key(window[-1]))
+        return {
+            "items": window,
+            "total": len(items),
+            "next_cursor": next_cursor,
+            "index_built_at": self.built_at,
+            "index_rows": self.row_count,
+        }
+
+    def _collect(self, ctx: MatchContext) -> list[dict[str, Any]]:
+        """召回 + 长尾过滤 + 按 group 聚合。"""
         snap = self._snapshot
         if snap is None or not ctx.cards:
             return []
@@ -502,8 +539,27 @@ class ActivityMatchEngine:
                     "detail": entry["detail"],
                 }
             )
-        results.sort(key=lambda x: (-x["monthly_value"], x["threshold_amount"]))
+        results.sort(key=_sort_key)
         return results
+
+
+def _sort_key(item: Mapping[str, Any]) -> tuple[float, float, str]:
+    """排序键：月化价值降序 → 门槛升序 → group_id 升序（保证游标稳定）。"""
+    return (-float(item["monthly_value"]), float(item["threshold_amount"]), str(item["group_id"]))
+
+
+def _encode_cursor(key: tuple[float, float, str]) -> str:
+    payload = json.dumps({"mv": key[0], "th": key[1], "gid": key[2]}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[float, float, str]:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode()).decode())
+        return (float(payload["mv"]), float(payload["th"]), str(payload["gid"]))
+    except Exception as exc:  # noqa: BLE001 - 非法游标按「从头开始」处理
+        raise ValueError(f"invalid cursor: {cursor!r}") from exc
 
 
 # ---------------------------------------------------------------------------

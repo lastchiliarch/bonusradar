@@ -344,7 +344,62 @@ value_score     = 由 monthly_value_amount 分位映射到 1-9（保留现有字
 
 ---
 
-## 6. 实施路线
+## 6. 运行时：索引重载、分页与多进程
+
+代码：`app/activity_reload.py`（调度）+ `app/activity_matcher.py#match_page`（分页）。
+
+### 6.1 为什么是轮询而不是写后重建
+
+整表重建 1000 行约 4ms，所以写路径不需要挂钩子。写操作只改 MySQL，索引在下一轮追平，
+一致性窗口 = `ACTIVITY_RELOAD_INTERVAL_SECONDS`（默认 30s）。
+
+### 6.2 指纹不能只比 `MAX(updated_at)`
+
+下线一条活动可能只改 `status`，**删除一条活动根本不改 `updated_at`**——两种情况
+`MAX(updated_at)` 都不变，会漏掉重载。指纹是三元组：
+
+```sql
+SELECT COUNT(*) AS n,
+       COALESCE(MAX(updated_at), 0) AS m,
+       COALESCE(SUM(CRC32(CONCAT_WS('|', id, status, updated_at))), 0) AS h
+FROM activity
+```
+
+### 6.3 多 worker
+
+`uvicorn --workers N` 时每个进程各持一份索引，因此**每个进程各跑一个 reloader**，
+各自轮询同一指纹。启动时的抖动按 pid 派生，避免 N 个进程同时重建。
+
+| 需求 | 做法 |
+|---|---|
+| 最终一致（默认） | 多 worker + 轮询，窗口 ≤ interval |
+| 改完立刻可见 | 单 worker |
+| 强一致 + 高并发 | 外置索引服务，不在本方案范围 |
+
+### 6.4 分页
+
+`group` 聚合会让"取前 N 条"的条数不确定（N 条命中可能聚合成 N-6 条），所以
+**先聚合再切片**，游标是 keyset：
+
+```
+ORDER BY monthly_value DESC, threshold_amount ASC, group_id ASC
+cursor  = base64url({mv, th, gid})
+```
+
+用 keyset 而不是 offset，是为了翻页期间新活动上线时不会漏项或重复。
+
+### 6.5 开关
+
+```env
+ACTIVITY_INDEX_ENABLED=1              # 默认关闭，未建表时不启轮询
+ACTIVITY_RELOAD_INTERVAL_SECONDS=30
+ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
+```
+
+开启后 `create_app` 的 lifespan 会在启动时建索引、关闭时取消任务；
+`reloader.stats()` 暴露 `fingerprint / failures / last_error / engine.stats()`。
+
+## 7. 实施路线
 
 ### P0 —— 地区维度（唯一结构性变更，1 张表 + 3 个列）
 
@@ -374,7 +429,7 @@ value_score     = 由 monthly_value_amount 分位映射到 1-9（保留现有字
 
 ---
 
-## 7. 风险与兜底
+## 8. 风险与兜底
 
 | 风险 | 影响 | 兜底 |
 |---|---|---|
@@ -387,7 +442,7 @@ value_score     = 由 monthly_value_amount 分位映射到 1-9（保留现有字
 
 ---
 
-## 8. 验收标准
+## 9. 验收标准
 
 用附录 A/B 固化成 `tests/fixtures/activity_dimension_regression.json`：
 

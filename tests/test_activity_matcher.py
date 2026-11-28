@@ -313,6 +313,42 @@ class ActivityMatchEngineTest(unittest.TestCase):
         self.assertNotIn("g_cib_welcome", old_user)
         self.assertIn("g_cib_fuel", old_user, "audience=ALL 的活动对所有人可见")
 
+    # -- 分页 -------------------------------------------------------------
+
+    def test_pagination_walks_all_groups_without_duplicates(self):
+        """group 聚合会让每页条数不确定，游标必须能无重复地走完全集。"""
+        ctx = MatchContext(
+            cards=build_cards("SH", ["ICBC_PLATINUM", "CMB_CLASSIC_PLATINUM", "ABC_PLATINUM"]),
+            now_ts=NOW,
+        )
+        full = [r["group_id"] for r in self.engine.match(ctx)]
+        self.assertGreater(len(full), 2)
+
+        seen, cursor, pages = [], None, 0
+        while True:
+            page = self.engine.match_page(ctx, page_size=2, cursor=cursor)
+            seen.extend(r["group_id"] for r in page["items"])
+            self.assertEqual(page["total"], len(full))
+            pages += 1
+            cursor = page["next_cursor"]
+            if not cursor:
+                break
+            self.assertLess(pages, 20, "游标没有收敛")
+        self.assertEqual(seen, full, "分页顺序与聚合顺序必须一致")
+        self.assertEqual(len(seen), len(set(seen)), "不允许重复")
+        self.assertEqual(pages, (len(full) + 1) // 2)
+
+    def test_invalid_cursor_raises(self):
+        ctx = MatchContext(cards=build_cards("WH", ["BOCOM_PLATINUM"]), now_ts=NOW)
+        with self.assertRaises(ValueError):
+            self.engine.match_page(ctx, page_size=2, cursor="not-a-cursor")
+
+    def test_page_carries_index_metadata(self):
+        ctx = MatchContext(cards=build_cards("WH", ["BOCOM_PLATINUM"]), now_ts=NOW)
+        page = self.engine.match_page(ctx, page_size=2)
+        self.assertEqual(page["index_rows"], len(ACTIVITIES))
+        self.assertEqual(page["index_built_at"], self.engine.built_at)
+
     def test_stats_are_exposed(self):
         stats = self.engine.stats()
         self.assertEqual(stats["row_count"], len(ACTIVITIES))
