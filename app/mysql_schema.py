@@ -313,6 +313,10 @@ CREATE TABLE IF NOT EXISTS `activity` (
   `frequency` VARCHAR(16) NOT NULL DEFAULT 'once',
   `max_times` INT NOT NULL DEFAULT 1,
   `audience` VARCHAR(16) NOT NULL DEFAULT 'all',
+  `scenario` VARCHAR(24) NOT NULL DEFAULT 'OTHER',
+  `stack_group` VARCHAR(64) DEFAULT NULL,
+  `risk_level` VARCHAR(12) NOT NULL DEFAULT 'LOW',
+  `need_location_change` TINYINT NOT NULL DEFAULT 0,
   `quota_status` VARCHAR(12) NOT NULL DEFAULT 'unknown',
   `quota_checked_at` DATETIME(3) DEFAULT NULL,
   `start_time` BIGINT NOT NULL,
@@ -364,6 +368,26 @@ MYSQL_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
         "users",
         "city_code",
         "ALTER TABLE `users` ADD COLUMN `city_code` VARCHAR(12) DEFAULT NULL AFTER `province_code`",
+    ),
+    (
+        "activity",
+        "scenario",
+        "ALTER TABLE `activity` ADD COLUMN `scenario` VARCHAR(24) NOT NULL DEFAULT 'OTHER' AFTER `audience`",
+    ),
+    (
+        "activity",
+        "stack_group",
+        "ALTER TABLE `activity` ADD COLUMN `stack_group` VARCHAR(64) DEFAULT NULL AFTER `scenario`",
+    ),
+    (
+        "activity",
+        "risk_level",
+        "ALTER TABLE `activity` ADD COLUMN `risk_level` VARCHAR(12) NOT NULL DEFAULT 'LOW' AFTER `stack_group`",
+    ),
+    (
+        "activity",
+        "need_location_change",
+        "ALTER TABLE `activity` ADD COLUMN `need_location_change` TINYINT NOT NULL DEFAULT 0 AFTER `risk_level`",
     ),
     (
         "user_cards",

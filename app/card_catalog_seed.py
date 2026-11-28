@@ -32,6 +32,14 @@ SEED_ISSUERS: list[dict[str, Any]] = [
     {"code": "bea_hk", "name": "东亚银行", "country_code": "HK"},
     {"code": "citi_hk", "name": "花旗银行（香港）", "country_code": "HK"},
     {"code": "amex_hk", "name": "美国运通（香港）", "country_code": "HK"},
+    {"code": "psbc_cn", "name": "中国邮政储蓄银行", "country_code": "CN"},
+    {"code": "cgb_cn", "name": "广发银行", "country_code": "CN"},
+    {"code": "hxb_cn", "name": "华夏银行", "country_code": "CN"},
+    {"code": "bosc_cn", "name": "上海银行", "country_code": "CN"},
+    {"code": "nbcb_cn", "name": "宁波银行", "country_code": "CN"},
+    {"code": "jsbank_cn", "name": "江苏银行", "country_code": "CN"},
+    {"code": "csbank_cn", "name": "长沙银行", "country_code": "CN"},
+    {"code": "whrcb_cn", "name": "武汉农村商业银行", "country_code": "CN"},
 ]
 
 SEED_CARD_PRODUCTS: list[dict[str, Any]] = [
@@ -56,6 +64,27 @@ SEED_CARD_PRODUCTS: list[dict[str, Any]] = [
     {"code": "citic_platinum", "display_name": "中信白金信用卡", "alias": "中信白", "issuer_code": "citic_cn", "network_code": "visa", "level_code": "platinum", "type_code": "credit"},
     # 浦发
     {"code": "spdb_ae_platinum", "display_name": "浦发美国运通白金卡", "alias": "浦发AE白", "issuer_code": "spdb_cn", "network_code": "amex", "level_code": "platinum", "type_code": "credit"},
+    # 农业银行（境外/运通/商务卡：附录 A 的高价值活动靠它们）
+    {"code": "abc_visa_global", "display_name": "农业银行 Visa 全球支付卡", "alias": "农行Visa全球", "issuer_code": "abc_cn", "network_code": "visa", "level_code": "platinum", "type_code": "credit"},
+    {"code": "abc_amex", "display_name": "农业银行美国运通白金卡", "alias": "农行运通白", "issuer_code": "abc_cn", "network_code": "amex", "level_code": "platinum", "type_code": "credit"},
+    {"code": "abc_visa_business", "display_name": "农业银行 Visa 商务卡", "alias": "农行Visa商务", "issuer_code": "abc_cn", "network_code": "visa", "level_code": "platinum", "type_code": "credit"},
+    # 浦发借记卡
+    {"code": "spdb_debit", "display_name": "浦发银行借记卡", "alias": "浦发借记卡", "issuer_code": "spdb_cn", "network_code": "unionpay", "level_code": "standard", "type_code": "debit"},
+    # 光大借记卡
+    {"code": "ceb_debit", "display_name": "光大银行借记卡", "alias": "光大借记卡", "issuer_code": "ceb_cn", "network_code": "unionpay", "level_code": "standard", "type_code": "debit"},
+    # 邮储
+    {"code": "psbc_credit", "display_name": "邮储银行信用卡", "alias": "邮储信用卡", "issuer_code": "psbc_cn", "network_code": "unionpay", "level_code": "platinum", "type_code": "credit"},
+    # 广发
+    {"code": "cgb_platinum", "display_name": "广发银行白金信用卡", "alias": "广发白金", "issuer_code": "cgb_cn", "network_code": "unionpay", "level_code": "platinum", "type_code": "credit"},
+    # 华夏
+    {"code": "hxb_platinum", "display_name": "华夏银行白金信用卡", "alias": "华夏白金", "issuer_code": "hxb_cn", "network_code": "unionpay", "level_code": "platinum", "type_code": "credit"},
+    # 上海银行
+    {"code": "bosc_credit", "display_name": "上海银行银联白金信用卡", "alias": "上行银联白", "issuer_code": "bosc_cn", "network_code": "unionpay", "level_code": "platinum", "type_code": "credit"},
+    # 城商行 / 农商行
+    {"code": "nbcb_credit", "display_name": "宁波银行信用卡", "alias": "宁波银行", "issuer_code": "nbcb_cn", "network_code": "unionpay", "level_code": "platinum", "type_code": "credit"},
+    {"code": "jsbank_credit", "display_name": "江苏银行信用卡", "alias": "江苏银行", "issuer_code": "jsbank_cn", "network_code": "unionpay", "level_code": "platinum", "type_code": "credit"},
+    {"code": "csbank_credit", "display_name": "长沙银行信用卡", "alias": "长沙银行", "issuer_code": "csbank_cn", "network_code": "unionpay", "level_code": "platinum", "type_code": "credit"},
+    {"code": "whrcb_credit", "display_name": "武汉农村商业银行信用卡", "alias": "武汉农商行", "issuer_code": "whrcb_cn", "network_code": "unionpay", "level_code": "platinum", "type_code": "credit"},
     # 民生
     {"code": "cmbc_platinum", "display_name": "民生白金信用卡", "alias": "民生白", "issuer_code": "cmbc_cn", "network_code": "unionpay", "level_code": "platinum", "type_code": "credit"},
     # 光大

@@ -206,8 +206,20 @@ python -m app.main import-activities --file /tmp/rows.json
 
 * 集合字段用 `["ALL"]` 表示不限，**不允许空数组**；
 * 地区用 GB/T 2260：省 2 位（`41`）、市 4 位（`4101`），未知码会被拒；
+* `scenario`（还款/加油/境外…）、`risk_level`（low/medium/high）、`stack_group`、
+  `need_location_change` 都可选；枚举写错会被拒，`stack_group` 最长 64 字符；
 * `audience` / `quota_status` / `frequency` / `reward_form` 枚举拼错会报错，不静默降级；
 * `monthly_value` 不填时按 `discount_amount × max_times × 周期系数` 派生。
+
+名额状态由运营独立维护（写完 ≤30s 重载生效，不下发推送）：
+
+```sql
+UPDATE activity
+SET quota_status = 'fresh',            -- unknown / fresh / tight / gone
+    quota_checked_at = UTC_TIMESTAMP(3),
+    updated_at = UTC_TIMESTAMP(3)
+WHERE id = 9001;
+```
 
 排查「活动填了却没上线」：
 

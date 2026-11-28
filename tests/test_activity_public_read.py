@@ -94,6 +94,32 @@ class PublicActivityReadTest(HarnessTestCase):
         by_network = self.h.client.get("/api/activities", params={"card_network_code": "visa"}).json()
         self.assertEqual([2], [item["id"] for item in by_network["items"]])
 
+    def test_p2_fields_are_exposed(self) -> None:
+        self.import_rows(
+            [
+                activity_row(
+                    1,
+                    scenario="fuel",
+                    risk_level="high",
+                    stack_group="境外返现",
+                    need_location_change=True,
+                )
+            ]
+        )
+        detail = self.h.client.get("/api/activities/1").json()
+        self.assertEqual("fuel", detail["scenario"])
+        self.assertEqual("加油/充电/缴费", detail["scenario_label"])
+        # 场景是主维度，旧 event_type_label 也跟着显示成场景
+        self.assertEqual("加油/充电/缴费", detail["event_type_label"])
+        self.assertEqual("high", detail["risk_level"])
+        self.assertEqual("高风险", detail["risk_level_label"])
+        self.assertEqual("境外返现", detail["stack_group"])
+        self.assertTrue(detail["need_location_change"])
+
+        listing = self.h.client.get("/api/activities").json()["items"][0]
+        self.assertTrue(listing["need_location_change"])
+        self.assertEqual("fuel", listing["scenario"])
+
     def test_offline_row_is_not_public(self) -> None:
         self.import_rows([activity_row(1, status=0)])
         self.assertEqual(0, self.h.client.get("/api/activities").json()["total"])

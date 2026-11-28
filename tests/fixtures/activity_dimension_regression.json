@@ -1,0 +1,2086 @@
+{
+  "meta": {
+    "source": "docs/activity-dimension-model.md 附录 A/B/C（2026-11-21 ~ 11-28 两个群）",
+    "note": "expected_pairs 是按三约束模型（卡 ∩ 人地区 ∩ 发卡地）复算后人工复核的真值集；文档 §3.1 的 33 对是旧样本人工标注，差 1 对来自样本边缘（未记录具体是哪一对），因此回归断言用 34 对精确匹配 + 20 条旧误报必须消失 + 总数不低于 33。",
+    "audience_tags": [
+      "EXISTING",
+      "INVITE_ONLY",
+      "NEW"
+    ],
+    "doc_truth_pairs": 33
+  },
+  "product_banks": {
+    "icbc_platinum": "ICBC",
+    "ccb_platinum": "CCB",
+    "abc_platinum": "ABC",
+    "boc_greatwall_platinum": "BOC",
+    "bocom_platinum": "BOCOM",
+    "citic_platinum": "CITIC",
+    "spdb_ae_platinum": "SPDB",
+    "cmbc_platinum": "CMBC",
+    "ceb_platinum": "CEB",
+    "cib_platinum": "CIB",
+    "pab_platinum": "PAB",
+    "cmb_classic_platinum": "CMB",
+    "hsbc_hk_pulse": "HSBC_HK",
+    "bosc_credit": "BOSC",
+    "cgb_platinum": "CGB",
+    "psbc_credit": "PSBC",
+    "hxb_platinum": "HXB",
+    "csbank_credit": "CSBANK",
+    "jsbank_credit": "JSBANK",
+    "nbcb_credit": "NBCB",
+    "whrcb_credit": "WHRCB",
+    "abc_visa_global": "ABC",
+    "abc_amex": "ABC",
+    "spdb_debit": "SPDB",
+    "ceb_debit": "CEB"
+  },
+  "activities": [
+    {
+      "id": 1,
+      "group_id": "g1",
+      "title": "a01 工行支付宝满20000随机减30-128",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "ICBC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "ICBC_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 0,
+      "monthly_value": 79,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 2,
+      "group_id": "g2",
+      "title": "a02 苏州工行500-88",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "3205"
+      ],
+      "issue_regions": [
+        "3205"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "ICBC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "ICBC_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 500,
+      "discount_amount": 88,
+      "monthly_value": 88,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 3,
+      "group_id": "g3",
+      "title": "a03 建行河南支付宝收款",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "41"
+      ],
+      "issue_regions": [
+        "41"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CCB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CCB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 5000,
+      "discount_amount": 54,
+      "monthly_value": 54,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 3,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 4,
+      "group_id": "g4",
+      "title": "a04 建行贵阳5000-30",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "5201"
+      ],
+      "issue_regions": [
+        "5201"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CCB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CCB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 5000,
+      "discount_amount": 30,
+      "monthly_value": 30,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 5,
+      "group_id": "g5",
+      "title": "a05 农行云闪付满1000立减50",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "ABC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "ABC_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 1000,
+      "discount_amount": 50,
+      "monthly_value": 50,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 6,
+      "group_id": "g6",
+      "title": "a06 农行Visa境外3%",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "ALL"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "ABC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "ABC_VISA_GLOBAL"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 300,
+      "monthly_value": 300,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 7,
+      "group_id": "g7",
+      "title": "a07 上海工行1元购50",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "31"
+      ],
+      "issue_regions": [
+        "31"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "ICBC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "ICBC_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 49,
+      "monthly_value": 49,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "invite_only",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 8,
+      "group_id": "g8",
+      "title": "a08 武汉光大白石化中石油",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "42"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "4201",
+        "4211",
+        "4202",
+        "4210",
+        "4206",
+        "4205"
+      ],
+      "banks": [
+        "CEB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CEB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 200,
+      "discount_amount": 25,
+      "monthly_value": 200,
+      "reward_form": "discount",
+      "frequency": "weekly",
+      "max_times": 2,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 9,
+      "group_id": "g9",
+      "title": "a09 武汉农商行盒马30-15",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "4201"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "WHRCB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "WHRCB_CREDIT"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 30,
+      "discount_amount": 15,
+      "monthly_value": 15,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 10,
+      "group_id": "g10",
+      "title": "a10 交行王者之战1000档",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "BOCOM"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "BOCOM_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 160000,
+      "discount_amount": 1000,
+      "monthly_value": 1000,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 11,
+      "group_id": "g11",
+      "title": "a11 交行电费10-9",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "BOCOM"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "BOCOM_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 10,
+      "discount_amount": 9,
+      "monthly_value": 18,
+      "reward_form": "discount",
+      "frequency": "monthly",
+      "max_times": 2,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 12,
+      "group_id": "g12",
+      "title": "a12 兴业中石油300-20",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CIB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CIB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 300,
+      "discount_amount": 20,
+      "monthly_value": 80,
+      "reward_form": "discount",
+      "frequency": "weekly",
+      "max_times": 4,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 13,
+      "group_id": "g13",
+      "title": "a13 兴业6元喝",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CIB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CIB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 6,
+      "monthly_value": 12,
+      "reward_form": "discount",
+      "frequency": "monthly",
+      "max_times": 2,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 14,
+      "group_id": "g14",
+      "title": "a14 邮储京东200-10",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "PSBC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "PSBC_CREDIT"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 200,
+      "discount_amount": 10,
+      "monthly_value": 10,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 15,
+      "group_id": "g15",
+      "title": "a15 浦发盒马50-5",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "SPDB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "SPDB_DEBIT"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 50,
+      "discount_amount": 5,
+      "monthly_value": 5,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 16,
+      "group_id": "g16",
+      "title": "a16 浦发浙里超惠吃",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "3301"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "SPDB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "SPDB_AE_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 26,
+      "monthly_value": 52,
+      "reward_form": "discount",
+      "frequency": "monthly",
+      "max_times": 2,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 17,
+      "group_id": "g17",
+      "title": "a17 中行付款码被扫30-10",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "BOC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "BOC_GREATWALL_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 30,
+      "discount_amount": 10,
+      "monthly_value": 20,
+      "reward_form": "discount",
+      "frequency": "monthly",
+      "max_times": 2,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 18,
+      "group_id": "g18",
+      "title": "a18 中行支付宝分期8000-200",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "BOC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "BOC_GREATWALL_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 8000,
+      "discount_amount": 200,
+      "monthly_value": 200,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 19,
+      "group_id": "g19",
+      "title": "a19 广发云闪付3000-30",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CGB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CGB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 3000,
+      "discount_amount": 40,
+      "monthly_value": 40,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 20,
+      "group_id": "g20",
+      "title": "a20 平安大白金收单",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "PAB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "PAB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 1200,
+      "monthly_value": 1200,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 21,
+      "group_id": "g21",
+      "title": "a21 民生美团到店51减5-50",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CMBC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CMBC_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 51,
+      "discount_amount": 20,
+      "monthly_value": 20,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 22,
+      "group_id": "g22",
+      "title": "a22 光大金知了口令抽奖",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CEB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CEB_DEBIT"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 30,
+      "monthly_value": 900,
+      "reward_form": "discount",
+      "frequency": "daily",
+      "max_times": 30,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 23,
+      "group_id": "g23",
+      "title": "a23 建行龙积分兑京东E卡",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CCB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CCB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 10,
+      "monthly_value": 20,
+      "reward_form": "discount",
+      "frequency": "monthly",
+      "max_times": 2,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 24,
+      "group_id": "g24",
+      "title": "a24 农行运通出境月满10万",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "ALL"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "ABC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "ABC_AMEX"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 100000,
+      "discount_amount": 3000,
+      "monthly_value": 3000,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 25,
+      "group_id": "g25",
+      "title": "a25 上海银行银联境外2%",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "ALL"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "BOSC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "BOSC_CREDIT"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 200,
+      "monthly_value": 200,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 26,
+      "group_id": "g26",
+      "title": "a26 汇丰Pulse云闪付4.4%",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "HK"
+      ],
+      "regions": [
+        "81"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "HSBC_HK"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "HSBC_HK_PULSE"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 400,
+      "monthly_value": 400,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 27,
+      "group_id": "g27",
+      "title": "a27 邮储陕西转账5000-10x10",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "61"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "PSBC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "PSBC_CREDIT"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 5000,
+      "discount_amount": 10,
+      "monthly_value": 100,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 10,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 28,
+      "group_id": "g28",
+      "title": "a28 中行西藏转账3000-3x3",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "54"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "BOC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "BOC_GREATWALL_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 3000,
+      "discount_amount": 3,
+      "monthly_value": 9,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 3,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 29,
+      "group_id": "g29",
+      "title": "a29 天津农行还款5000-10",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "12"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "ABC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "ABC_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 5000,
+      "discount_amount": 10,
+      "monthly_value": 10,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 30,
+      "group_id": "g30",
+      "title": "a30 广州农行10000-10月20次",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "4401"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "ABC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "ABC_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 10000,
+      "discount_amount": 10,
+      "monthly_value": 200,
+      "reward_form": "discount",
+      "frequency": "monthly",
+      "max_times": 20,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 31,
+      "group_id": "g31",
+      "title": "a31 湖南兴业高端卡返现",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "43"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CIB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CIB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 200,
+      "monthly_value": 200,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "invite_only",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 32,
+      "group_id": "g32",
+      "title": "a32 河北工行中石油50-10",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "13"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "ICBC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "ICBC_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 50,
+      "discount_amount": 10,
+      "monthly_value": 10,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 33,
+      "group_id": "g33",
+      "title": "a33 宁波银行特邀5立减",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "3302"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "NBCB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "NBCB_CREDIT"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 5,
+      "monthly_value": 5,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "invite_only",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 34,
+      "group_id": "g34",
+      "title": "a34 长沙银行存款补贴",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "4301",
+        "4401"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CSBANK"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CSBANK_CREDIT"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 300,
+      "monthly_value": 300,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 35,
+      "group_id": "g35",
+      "title": "a35 江苏银行支付宝收款",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "32"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "JSBANK"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "JSBANK_CREDIT"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 5000,
+      "discount_amount": 10,
+      "monthly_value": 18,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 36,
+      "group_id": "g36",
+      "title": "a36 农行10元刷卡金券包",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "ABC"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "ABC_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 10,
+      "monthly_value": 10,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "invite_only",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 37,
+      "group_id": "g37",
+      "title": "a37 华夏刷3万得90",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "HXB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "HXB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 30000,
+      "discount_amount": 90,
+      "monthly_value": 90,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "all",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    },
+    {
+      "id": 38,
+      "group_id": "g38",
+      "title": "a38 兴业白金开卡礼",
+      "status": 1,
+      "merchants": [
+        "ALL"
+      ],
+      "countries": [
+        "CN"
+      ],
+      "regions": [
+        "ALL"
+      ],
+      "issue_regions": [
+        "ALL"
+      ],
+      "merchant_regions": [
+        "ALL"
+      ],
+      "banks": [
+        "CIB"
+      ],
+      "networks": [
+        "ALL"
+      ],
+      "card_types": [
+        "ALL"
+      ],
+      "product_ids": [
+        "CIB_PLATINUM"
+      ],
+      "min_level_weight": 0,
+      "threshold_amount": 0,
+      "discount_amount": 970,
+      "monthly_value": 970,
+      "reward_form": "discount",
+      "frequency": "once",
+      "max_times": 1,
+      "audience": "new",
+      "quota_status": "fresh",
+      "start_time": 1795789144,
+      "end_time": 1798467544,
+      "raw_json": {}
+    }
+  ],
+  "profiles": [
+    {
+      "name": "上海-A",
+      "province": "31",
+      "city": "31",
+      "cards": [
+        "icbc_platinum",
+        "cmb_classic_platinum",
+        "abc_platinum"
+      ]
+    },
+    {
+      "name": "苏州-B",
+      "province": "32",
+      "city": "3205",
+      "cards": [
+        "icbc_platinum",
+        "abc_platinum"
+      ]
+    },
+    {
+      "name": "广州-C",
+      "province": "44",
+      "city": "4401",
+      "cards": [
+        "abc_platinum",
+        "citic_platinum"
+      ]
+    },
+    {
+      "name": "武汉-D",
+      "province": "42",
+      "city": "4201",
+      "cards": [
+        "bocom_platinum",
+        "spdb_ae_platinum",
+        "ceb_platinum"
+      ]
+    },
+    {
+      "name": "北京-E",
+      "province": "11",
+      "city": "11",
+      "cards": [
+        "citic_platinum",
+        "cmbc_platinum"
+      ]
+    },
+    {
+      "name": "成都-F",
+      "province": "51",
+      "city": "5101",
+      "cards": [
+        "abc_platinum",
+        "cib_platinum"
+      ]
+    },
+    {
+      "name": "深圳-G",
+      "province": "44",
+      "city": "4403",
+      "cards": [
+        "cmb_classic_platinum",
+        "pab_platinum"
+      ]
+    },
+    {
+      "name": "贵阳-H",
+      "province": "52",
+      "city": "5201",
+      "cards": [
+        "ccb_platinum"
+      ]
+    },
+    {
+      "name": "香港-I",
+      "province": "81",
+      "city": null,
+      "cards": [
+        "hsbc_hk_pulse"
+      ]
+    },
+    {
+      "name": "杭州-J",
+      "province": "33",
+      "city": "3301",
+      "cards": [
+        "ccb_platinum",
+        "spdb_ae_platinum"
+      ]
+    },
+    {
+      "name": "郑州-K",
+      "province": "41",
+      "city": "4101",
+      "cards": [
+        "ccb_platinum"
+      ]
+    },
+    {
+      "name": "长沙-L",
+      "province": "43",
+      "city": "4301",
+      "cards": [
+        "abc_platinum",
+        "cib_platinum"
+      ]
+    }
+  ],
+  "expected_pairs": [
+    {
+      "profile": "上海-A",
+      "group": "g1"
+    },
+    {
+      "profile": "苏州-B",
+      "group": "g1"
+    },
+    {
+      "profile": "苏州-B",
+      "group": "g2"
+    },
+    {
+      "profile": "郑州-K",
+      "group": "g3"
+    },
+    {
+      "profile": "贵阳-H",
+      "group": "g4"
+    },
+    {
+      "profile": "上海-A",
+      "group": "g5"
+    },
+    {
+      "profile": "广州-C",
+      "group": "g5"
+    },
+    {
+      "profile": "成都-F",
+      "group": "g5"
+    },
+    {
+      "profile": "苏州-B",
+      "group": "g5"
+    },
+    {
+      "profile": "长沙-L",
+      "group": "g5"
+    },
+    {
+      "profile": "上海-A",
+      "group": "g7"
+    },
+    {
+      "profile": "武汉-D",
+      "group": "g8"
+    },
+    {
+      "profile": "武汉-D",
+      "group": "g10"
+    },
+    {
+      "profile": "武汉-D",
+      "group": "g11"
+    },
+    {
+      "profile": "成都-F",
+      "group": "g12"
+    },
+    {
+      "profile": "长沙-L",
+      "group": "g12"
+    },
+    {
+      "profile": "成都-F",
+      "group": "g13"
+    },
+    {
+      "profile": "长沙-L",
+      "group": "g13"
+    },
+    {
+      "profile": "杭州-J",
+      "group": "g16"
+    },
+    {
+      "profile": "深圳-G",
+      "group": "g20"
+    },
+    {
+      "profile": "北京-E",
+      "group": "g21"
+    },
+    {
+      "profile": "杭州-J",
+      "group": "g23"
+    },
+    {
+      "profile": "贵阳-H",
+      "group": "g23"
+    },
+    {
+      "profile": "郑州-K",
+      "group": "g23"
+    },
+    {
+      "profile": "香港-I",
+      "group": "g26"
+    },
+    {
+      "profile": "广州-C",
+      "group": "g30"
+    },
+    {
+      "profile": "长沙-L",
+      "group": "g31"
+    },
+    {
+      "profile": "上海-A",
+      "group": "g36"
+    },
+    {
+      "profile": "广州-C",
+      "group": "g36"
+    },
+    {
+      "profile": "成都-F",
+      "group": "g36"
+    },
+    {
+      "profile": "苏州-B",
+      "group": "g36"
+    },
+    {
+      "profile": "长沙-L",
+      "group": "g36"
+    },
+    {
+      "profile": "成都-F",
+      "group": "g38"
+    },
+    {
+      "profile": "长沙-L",
+      "group": "g38"
+    }
+  ],
+  "legacy_false_positives": [
+    {
+      "group": "g2",
+      "profile": "上海-A"
+    },
+    {
+      "group": "g3",
+      "profile": "贵阳-H"
+    },
+    {
+      "group": "g3",
+      "profile": "杭州-J"
+    },
+    {
+      "group": "g4",
+      "profile": "杭州-J"
+    },
+    {
+      "group": "g4",
+      "profile": "郑州-K"
+    },
+    {
+      "group": "g7",
+      "profile": "苏州-B"
+    },
+    {
+      "group": "g16",
+      "profile": "武汉-D"
+    },
+    {
+      "group": "g29",
+      "profile": "上海-A"
+    },
+    {
+      "group": "g29",
+      "profile": "苏州-B"
+    },
+    {
+      "group": "g29",
+      "profile": "广州-C"
+    },
+    {
+      "group": "g29",
+      "profile": "成都-F"
+    },
+    {
+      "group": "g29",
+      "profile": "长沙-L"
+    },
+    {
+      "group": "g30",
+      "profile": "上海-A"
+    },
+    {
+      "group": "g30",
+      "profile": "苏州-B"
+    },
+    {
+      "group": "g30",
+      "profile": "成都-F"
+    },
+    {
+      "group": "g30",
+      "profile": "长沙-L"
+    },
+    {
+      "group": "g31",
+      "profile": "成都-F"
+    },
+    {
+      "group": "g32",
+      "profile": "上海-A"
+    },
+    {
+      "group": "g32",
+      "profile": "苏州-B"
+    },
+    {
+      "group": "g32",
+      "profile": "郑州-K"
+    }
+  ]
+}

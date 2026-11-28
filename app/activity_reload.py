@@ -47,7 +47,8 @@ SELECT id, group_id, title, status,
        merchants, countries, regions, issue_regions, merchant_regions,
        banks, networks, card_types, product_ids, min_level_weight,
        threshold_amount, discount_amount, discount_max, monthly_value,
-       reward_form, frequency, max_times, audience, quota_status,
+       reward_form, frequency, max_times, audience, scenario, stack_group,
+       risk_level, need_location_change, quota_status,
        start_time, end_time, raw_json
 FROM activity
 ORDER BY id

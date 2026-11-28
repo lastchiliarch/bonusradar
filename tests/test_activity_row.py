@@ -50,6 +50,25 @@ class ActivityRowContractTest(unittest.TestCase):
         row = dict(BASE, start_time=10, end_time=5)
         self.assertTrue(any("end_time" in e for e in validate_activity_row(row)))
 
+    def test_p2_fields_have_defaults(self):
+        row = coerce_activity_row(dict(BASE))
+        self.assertEqual("OTHER", row["scenario"])
+        self.assertEqual("LOW", row["risk_level"])
+        self.assertIsNone(row["stack_group"])
+        self.assertFalse(row["need_location_change"])
+
+    def test_p2_bad_values_are_rejected(self):
+        row = dict(BASE, scenario="vip", risk_level="extreme", stack_group="x" * 65)
+        errors = validate_activity_row(row)
+        self.assertTrue(any(e.startswith("scenario") for e in errors))
+        self.assertTrue(any(e.startswith("risk_level") for e in errors))
+        self.assertTrue(any(e.startswith("stack_group") for e in errors))
+
+    def test_need_location_change_accepts_bool_like_input(self):
+        self.assertTrue(coerce_activity_row(dict(BASE, need_location_change="是"))["need_location_change"])
+        self.assertTrue(coerce_activity_row(dict(BASE, need_location_change=1))["need_location_change"])
+        self.assertFalse(coerce_activity_row(dict(BASE, need_location_change="0"))["need_location_change"])
+
     def test_unknown_region_code_is_rejected(self):
         """地区码写错必须是错误，不能变成一条永远匹配不中的活动。"""
         row = dict(BASE, regions=["驻马店地区"], issue_regions=["99"], merchant_regions=["SZ"])

@@ -71,6 +71,25 @@ EVENT_TYPE_OPTIONS = [
     {"code": "shopping", "label": "购物优惠"},
 ]
 
+SCENARIO_OPTIONS = [
+    {"code": "repayment", "label": "还款/转账"},
+    {"code": "fuel", "label": "加油/充电/缴费"},
+    {"code": "grocery", "label": "商超/礼品卡"},
+    {"code": "dining", "label": "餐饮/外卖"},
+    {"code": "travel", "label": "出行/门票/酒店"},
+    {"code": "cross_border", "label": "境外/跨境"},
+    {"code": "miles_points", "label": "积分/里程"},
+    {"code": "welcome", "label": "开卡/新户"},
+    {"code": "shopping", "label": "电商购物"},
+    {"code": "other", "label": "其他"},
+]
+
+RISK_LEVEL_OPTIONS = [
+    {"code": "low", "label": "低风险"},
+    {"code": "medium", "label": "中风险"},
+    {"code": "high", "label": "高风险"},
+]
+
 URGENCY_LEVEL_OPTIONS = [
     {"code": "normal", "label": "常规关注"},
     {"code": "soon", "label": "近期结束"},
@@ -122,6 +141,8 @@ CARD_LEVEL_OPTIONS_BY_NETWORK = {
 ACTIVITY_TYPE_LABELS = {item["code"]: item["label"] for item in ACTIVITY_TYPE_OPTIONS}
 EVENT_TYPE_LABELS = {item["code"]: item["label"] for item in EVENT_TYPE_OPTIONS}
 URGENCY_LEVEL_LABELS = {item["code"]: item["label"] for item in URGENCY_LEVEL_OPTIONS}
+SCENARIO_LABELS = {item["code"]: item["label"] for item in SCENARIO_OPTIONS}
+RISK_LEVEL_LABELS = {item["code"]: item["label"] for item in RISK_LEVEL_OPTIONS}
 CARD_NETWORK_LABELS = {item["code"]: item["label"] for item in CARD_NETWORK_OPTIONS}
 CARD_TYPE_LABELS = {item["code"]: item["label"] for item in CARD_TYPE_OPTIONS}
 CARD_LEVEL_LABELS = {

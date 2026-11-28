@@ -100,6 +100,7 @@ async function loadActivities() {
       <div class="activity-card-meta">
         <span class="meta-pill">${escapeHtml(activity.issuer_bank_name || activity.issuer_bank_code || "-")}</span>
         <span class="meta-pill">${escapeHtml(formatBeijingDate(activity.start_at))} 起</span>
+        ${activity.need_location_change ? '<span class="meta-pill">可改定位</span>' : ""}
       </div>
       <div class="activity-card-actions top-gap">
         <a class="primary-button" href="${buildActivityDetailLink(activity.id)}">查看活动详情</a>

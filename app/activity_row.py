@@ -18,6 +18,7 @@ import json
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
+from .models import RISK_LEVEL_OPTIONS, SCENARIO_OPTIONS
 from .regions import is_region_code
 
 ALL = "ALL"
@@ -38,6 +39,8 @@ LIST_FIELDS: dict[str, str] = {
 REQUIRED_FIELDS = ("id", "title", "start_time", "end_time")
 
 AUDIENCE_OPTIONS = ("ALL", "NEW", "EXISTING", "INVITE_ONLY")
+SCENARIO_CODES = tuple(item["code"].upper() for item in SCENARIO_OPTIONS)
+RISK_LEVEL_CODES = tuple(item["code"].upper() for item in RISK_LEVEL_OPTIONS)
 QUOTA_STATUS_OPTIONS = ("UNKNOWN", "FRESH", "TIGHT", "GONE")
 FREQUENCY_OPTIONS = ("DAILY", "WEEKLY", "MONTHLY", "CAMPAIGN", "ONCE")
 REWARD_FORM_OPTIONS = (
@@ -122,6 +125,14 @@ def _scalar(value: Any) -> Any:
     return value
 
 
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value or "").strip().lower() in {"1", "true", "yes", "y", "是"}
+
+
 def _as_enum(value: Any, options: tuple[str, ...], default: str) -> str:
     token = str(_scalar(value) or default).strip().upper()
     if token not in options:
@@ -178,6 +189,8 @@ def validate_activity_row(row: Mapping[str, Any]) -> list[str]:
         ("quota_status", QUOTA_STATUS_OPTIONS),
         ("frequency", FREQUENCY_OPTIONS),
         ("reward_form", REWARD_FORM_OPTIONS),
+        ("scenario", SCENARIO_CODES),
+        ("risk_level", RISK_LEVEL_CODES),
     ):
         token = str(_scalar(row.get(name)) or "").strip().upper()
         if token and token not in options:
@@ -192,6 +205,10 @@ def validate_activity_row(row: Mapping[str, Any]) -> list[str]:
                 errors.append(f"{name}: 不能为负")
         except (TypeError, ValueError):
             errors.append(f"{name}: 必须是数字")
+
+    stack_group = row.get("stack_group")
+    if stack_group not in (None, "") and len(str(stack_group).strip()) > 64:
+        errors.append("stack_group: 最长 64 个字符")
 
     level = row.get("min_level_weight")
     if level is not None:
@@ -241,6 +258,11 @@ def coerce_activity_row(row: Mapping[str, Any], now: int | None = None) -> dict[
         # 索引用的是多值字段，单值也要包成 list，否则遍历字符串会被按字符拆开
         "audience": [_as_enum(row.get("audience"), AUDIENCE_OPTIONS, "ALL")],
         "quota_status": [_as_enum(row.get("quota_status"), QUOTA_STATUS_OPTIONS, "UNKNOWN")],
+        # P2：场景 / 叠加组 / 风险 / 可改定位。枚举拼错会报错，不静默降级。
+        "scenario": _as_enum(row.get("scenario"), SCENARIO_CODES, "OTHER"),
+        "stack_group": str(row.get("stack_group") or "").strip()[:64] or None,
+        "risk_level": _as_enum(row.get("risk_level"), RISK_LEVEL_CODES, "LOW"),
+        "need_location_change": _as_bool(row.get("need_location_change")),
         "min_level_weight": int(row.get("min_level_weight") or 0),
         "threshold_amount": threshold,
         "discount_amount": reward,

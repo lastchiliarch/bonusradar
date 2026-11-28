@@ -24,6 +24,8 @@ from .models import (
     CARD_TYPE_LABELS,
     EVENT_TYPE_LABELS,
     LIFECYCLE_STATUS_LABELS,
+    RISK_LEVEL_LABELS,
+    SCENARIO_LABELS,
     URGENCY_LEVEL_LABELS,
     LifecycleStatus,
     VerificationStatus,
@@ -47,6 +49,20 @@ LOCKED_FIELDS = (
     "offline_at",
     "deleted_at",
 )
+
+#: 旧 event_type_code 的过渡映射：新表用 scenario 主键，旧页面/推送还认 event_type
+LEGACY_EVENT_BY_SCENARIO = {
+    "repayment": "spend_target",
+    "fuel": "shopping",
+    "grocery": "shopping",
+    "dining": "shopping",
+    "travel": "travel",
+    "cross_border": "cashback",
+    "miles_points": "points",
+    "welcome": "welcome_bonus",
+    "shopping": "shopping",
+    "other": "shopping",
+}
 
 #: 等级权重 -> 旧活动层的等级码，只用于展示「白金及以上」这类文案
 _LEVEL_BY_WEIGHT = (
@@ -110,7 +126,12 @@ def to_public_activity(
     type_code = (_first_token(normalized["card_types"]) or "").lower() or None
     level_code = _level_code(normalized["min_level_weight"])
     card_codes = [token.lower() for token in normalized["product_ids"] if token and token != ALL]
-    event_type_code = str(raw.get("event_type_code") or "shopping")
+    scenario = str(normalized.get("scenario") or raw.get("scenario") or "OTHER").lower()
+    risk_level = str(normalized.get("risk_level") or raw.get("risk_level") or "LOW").lower()
+    # 新表以 scenario 为准；旧 event_type_code 只在 raw_json 里做兼容兜底
+    event_type_code = str(
+        raw.get("event_type_code") or LEGACY_EVENT_BY_SCENARIO.get(scenario, "shopping")
+    )
     activity_type = str(raw.get("activity_type") or "bank")
     urgency_code = str(raw.get("urgency_level_code") or "normal")
     created_at = parse_datetime(row.get("created_at")) or parse_datetime(
@@ -131,7 +152,14 @@ def to_public_activity(
         "activity_type": activity_type,
         "activity_type_label": ACTIVITY_TYPE_LABELS.get(activity_type, activity_type),
         "event_type_code": event_type_code,
-        "event_type_label": EVENT_TYPE_LABELS.get(event_type_code, event_type_code),
+        # 场景是新模型的主维度，详情页 kicker 优先显示它（更具体）
+        "event_type_label": SCENARIO_LABELS.get(scenario) or EVENT_TYPE_LABELS.get(event_type_code, event_type_code),
+        "scenario": scenario,
+        "scenario_label": SCENARIO_LABELS.get(scenario),
+        "stack_group": normalized.get("stack_group"),
+        "risk_level": risk_level,
+        "risk_level_label": RISK_LEVEL_LABELS.get(risk_level),
+        "need_location_change": bool(normalized.get("need_location_change")),
         "issuer_bank_code": bank_code,
         "issuer_bank_name": issuer_names.get((bank_code or "").lower()),
         "country_code": _first_token(normalized["countries"]),

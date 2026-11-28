@@ -110,6 +110,13 @@ async function renderActivity(activity, currentAccount) {
     ${renderEstimatedValueBadge(activity.estimated_value_amount)}
     <span class="badge ${badgeClass(activity.lifecycle_status)}">${activity.lifecycle_status_label}</span>
     <span class="badge ${badgeClass(activity.lifecycle_status)}">${activity.urgency_level_label}</span>
+    ${activity.need_location_change ? '<span class="badge badge-pending">可改定位参与</span>' : ""}
+    ${
+      activity.risk_level && activity.risk_level !== "low"
+        ? `<span class="badge badge-invalid">${escapeHtml(activity.risk_level_label || "有风险提示")}</span>`
+        : ""
+    }
+    ${activity.stack_group ? `<span class="badge badge-ready">可叠加 ${escapeHtml(activity.stack_group)}</span>` : ""}
     <span class="badge ${activity.has_full_access ? "badge-ready" : "badge-pending"}">${
       activity.has_full_access ? (currentAccount?.email || "已登录用户") : "公开预览"
     }</span>

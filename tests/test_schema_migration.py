@@ -89,6 +89,14 @@ class SchemaMigrationTest(unittest.TestCase):
             "card_products": ["code", "display_name", "alias", "issuer_code"],
             "user_cards": ["id", "user_id", "product_code", "nickname", "issue_region"],
             "users": ["id", "user_uid", "province_code", "city_code"],
+            "activity": [
+                "id",
+                "audience",
+                "scenario",
+                "stack_group",
+                "risk_level",
+                "need_location_change",
+            ],
             "card_requests": ["id", "user_id", "input_text", "nickname"],
             "wool_activities": [
                 "id",

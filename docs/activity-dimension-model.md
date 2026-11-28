@@ -228,7 +228,8 @@ CREATE TABLE `activity` (
   min_level_weight,
   threshold_amount, discount_amount, discount_max, monthly_value,
   reward_form, frequency, max_times,
-  audience, quota_status, quota_checked_at,
+  audience, scenario, stack_group, risk_level, need_location_change,
+  quota_status, quota_checked_at,
   start_time, end_time,          -- unix 秒
   raw_json, created_at, updated_at
 );
@@ -289,7 +290,13 @@ QUOTA_STATUS_OPTIONS = [
     {"code": "gone", "label": "已抢完"},
 ]
 
-SCENARIO_OPTIONS = [   # 扩展现有 event_type，10 值封顶
+RISK_LEVEL_OPTIONS = [
+    {"code": "low", "label": "低风险"},
+    {"code": "medium", "label": "中风险"},
+    {"code": "high", "label": "高风险"},
+]
+
+SCENARIO_OPTIONS = [   # 取代 event_type_code 成为主维度，10 值封顶
     {"code": "repayment", "label": "还款/转账"},
     {"code": "fuel", "label": "加油/充电/缴费"},
     {"code": "grocery", "label": "商超/礼品卡"},
@@ -322,6 +329,10 @@ SCENARIO_OPTIONS = [   # 扩展现有 event_type，10 值封顶
 | `frequency` | enum | | `once` | daily/weekly/monthly/campaign/once |
 | `max_times` | int | | 1 | **每个周期内**的次数，不是一个月总次数 |
 | `audience` | enum | | `all` | all/new/existing/invite_only |
+| `scenario` | enum | | `other` | 场景，取代 `event_type_code`（旧码做 1 版映射） |
+| `stack_group` | str | | `None` | 可叠加分组，最长 64 字符 |
+| `risk_level` | enum | | `low` | low/medium/high |
+| `need_location_change` | bool | | `False` | 可改定位参与（群内真实玩法） |
 | `quota_status` | enum | | `unknown` | unknown/fresh/tight/gone |
 | `monthly_value` | decimal | | 派生 | `面值 × max_times × 周期系数` |
 | `raw_json` | dict | | `{}` | 展示文案、`valid_weekdays` 等长尾规则 |
@@ -459,7 +470,7 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 | 4 | `app/regions.py` / `activity_query.py` | 用户地区候选集 `{省, 市}`，仓储 → 引擎的翻译层 | ✅ |
 | 5 | `app/activity_matcher.py` | 三个地区约束进索引过滤 + `confidence_reasons` | ✅ |
 | 6 | `app/memory_repository.py` / `mysql_repository.py` | 两份实现同步（账号地区 + 卡发卡地） | ✅ |
-| 7 | `tests/` | 地区白名单、未填放行 / 填了过滤、接口往返（附录 A/B 全量 fixture 仍未固化） | ⏳ 部分 |
+| 7 | `tests/fixtures/activity_dimension_regression.json` + `tests/test_activity_dimension_regression.py` | 附录 A/B 固化成 38 活动 × 12 画像，precision/recall = 100%，附录 C 的 20 条误报必须为 0 | ✅ |
 
 新表写入 + 公共页读数（原「下一步」）：
 
@@ -475,13 +486,18 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 
 - 奖励字段落地，`value_score` 改为派生，保留手工覆盖开关（运营兜底）
 - `quota_status` 由运营手改（参考 `docs/ops-runbook.md` 的 SQL 模板）
-- 卡目录补 12 个缺失产品（附录 A 已列出）；`card_requests` 增加"同产品 ≥3 人请求自动置顶"规则
+- 卡目录补 13 个缺失产品（附录 A 的 ⚠️ 项，已在 `app/card_catalog_seed.py` 补齐：
+  农行 Visa 全球 / 运通 / Visa 商务、浦发借记、光大借记、邮储、广发、华夏、上海银行、
+  宁波银行、江苏银行、长沙银行、武汉农商行）；`card_requests` 的"同产品 ≥3 人请求自动置顶"
+  仍未做
 
-### P2 —— 场景、叠加、风险
+### P2 —— 场景、叠加、风险（已落地）
 
-- `scenario` 枚举替换 `event_type_code`（保留 1 个版本的映射表过渡）
-- `stack_group` / `risk_level` 落地
-- `need_location_change` 在 UI 上做"可改定位"标签（群内真实玩法，用户强需求）
+- `activity.scenario` 取代 `event_type_code`；旧码由 `activity_public.LEGACY_EVENT_BY_SCENARIO`
+  做 1 个版本的过渡映射，公共页 kicker 直接显示场景标签
+- `stack_group` / `risk_level` 进契约与公共 payload；详情页展示"可叠加 / 风险等级"徽标
+- `need_location_change` 进契约；列表页显示"可改定位"，详情页显示"可改定位参与"
+- 契约校验：枚举写错、`stack_group` 超 64 字符会报错（不静默降级）
 
 ---
 
@@ -500,7 +516,7 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 
 ## 9. 验收标准
 
-用附录 A/B 固化成 `tests/fixtures/activity_dimension_regression.json`：
+用附录 A/B 固化在 `tests/fixtures/activity_dimension_regression.json`（`tests/test_activity_dimension_regression.py` 执行）：
 
 | 指标 | 现状 | P0 后目标 |
 |---|---|---|
