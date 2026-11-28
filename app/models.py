@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import IntEnum
 from typing import Any
 
@@ -166,6 +166,17 @@ def to_iso(value: datetime | None) -> str | None:
     if value is None:
         return None
     return ensure_utc(value).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+BEIJING_UTC_OFFSET_HOURS = 8
+
+
+def to_beijing_text(value: datetime | None) -> str:
+    """北京时间的人类可读写法，用于邮件等面向用户的文本。"""
+
+    if value is None:
+        return "-"
+    offset = timezone(timedelta(hours=BEIJING_UTC_OFFSET_HOURS))
+    return ensure_utc(value).astimezone(offset).strftime("%Y-%m-%d %H:%M（北京时间）")
 
 
 def serialize_value(value: Any) -> Any:

@@ -187,7 +187,7 @@ function renderCardList(cards) {
       </div>
       <div class="activity-card-meta">
         <span>${escapeHtml(cardPublicLabel(card))}</span>
-        <span>${escapeHtml(card.updated_at || "-")}</span>
+        <span>更新于 ${escapeHtml(formatBeijingDateTime(card.updated_at))}</span>
       </div>
       <div class="activity-card-actions top-gap">
         <a class="ghost-button" href="${buildActivityManageLink(card)}">按这张卡筛活动</a>

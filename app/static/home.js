@@ -254,7 +254,7 @@ function renderActivityCards(items, { emptyTitle }) {
       </div>
       <div class="activity-card-meta">
         <span class="meta-pill">${escapeHtml(activity.issuer_bank_name || activity.issuer_bank_code || "-")}</span>
-        <span class="meta-pill">截止 ${escapeHtml((activity.end_at || "-").slice(0, 10))}</span>
+        <span class="meta-pill">截止 ${escapeHtml(formatBeijingDate(activity.end_at))}</span>
       </div>
       <div class="activity-card-actions top-gap">
         <a class="primary-button" href="/activities/${encodeURIComponent(activity.id)}">查看活动详情</a>
@@ -286,7 +286,7 @@ function renderMatchCards(matches) {
         </div>
         <div class="activity-card-meta">
           <span class="meta-pill">${escapeHtml(activity.issuer_bank_name || activity.issuer_bank_code || "-")}</span>
-          <span class="meta-pill">截止 ${escapeHtml((activity.end_at || "-").slice(0, 10))}</span>
+          <span class="meta-pill">截止 ${escapeHtml(formatBeijingDate(activity.end_at))}</span>
           ${matchedCardLabels}
         </div>
         <div class="activity-card-actions top-gap">

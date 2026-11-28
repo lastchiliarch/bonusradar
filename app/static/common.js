@@ -100,6 +100,51 @@ function formatEstimatedValue(amount) {
   return `预估 ¥${numeric.toFixed(numeric % 1 === 0 ? 0 : 2)}`;
 }
 
+const BEIJING_TIME_ZONE = "Asia/Shanghai";
+const beijingDateFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: BEIJING_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function beijingParts(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = Object.fromEntries(
+    beijingDateFormatter.formatToParts(date).map((part) => [part.type, part.value]),
+  );
+  return {
+    date: `${parts.year}-${parts.month}-${parts.day}`,
+    time: `${parts.hour}:${parts.minute}`,
+  };
+}
+
+// 北京时间，人类可读：2026-01-01 08:00
+function formatBeijingDateTime(value) {
+  const parts = beijingParts(value);
+  return parts ? `${parts.date} ${parts.time}` : "-";
+}
+
+// 北京时间，只到天：2026-01-01
+function formatBeijingDate(value) {
+  const parts = beijingParts(value);
+  return parts ? parts.date : "-";
+}
+
+function formatBeijingRange(startAt, endAt) {
+  const start = beijingParts(startAt);
+  const end = beijingParts(endAt);
+  if (!start && !end) return "-";
+  const left = start ? `${start.date} ${start.time}` : "不限";
+  const right = end ? `${end.date} ${end.time}` : "不限";
+  return `${left} 至 ${right}（北京时间）`;
+}
+
 function normalizeBasicPayload(formData) {
   const raw = Object.fromEntries(formData.entries());
   return Object.fromEntries(

@@ -131,9 +131,9 @@ async function loadMySubmissions() {
       </div>
       <div class="activity-card-meta">
         <span>${escapeHtml(item.issuer_bank_name || item.issuer_bank_code || "-")}</span>
-        <span>${escapeHtml((item.start_at || "-").slice(0, 10))} 起</span>
+        <span>${escapeHtml(formatBeijingDate(item.start_at))} 起</span>
         <span>${escapeHtml(formatEstimatedValue(item.estimated_value_amount))}</span>
-        <span>${escapeHtml(item.updated_at || "-")}</span>
+        <span>更新于 ${escapeHtml(formatBeijingDateTime(item.updated_at))}</span>
       </div>
     </article>
   `).join("");

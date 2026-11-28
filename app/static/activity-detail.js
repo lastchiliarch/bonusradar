@@ -86,7 +86,7 @@ async function renderActivity(activity, currentAccount) {
   document.getElementById("public-event-type").textContent = activity.event_type_label || "-";
   const cardRule =
     [activity.card_type_restriction_label, activity.card_level_requirement_label].filter(Boolean).join(" / ") || "公开信息";
-  const timeRange = `${activity.start_at} ~ ${activity.end_at}`;
+  const timeRange = formatBeijingRange(activity.start_at, activity.end_at);
   const sourceText = detailFallback(
     activity,
     [activity.source_type, activity.source_note, activity.source_url].filter(Boolean).join(" | "),
