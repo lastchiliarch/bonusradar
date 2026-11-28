@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -30,6 +32,7 @@ from .models import (
     LifecycleStatus,
     utc_now,
 )
+from .rate_limit import SlidingWindowRateLimiter
 from .request_context import set_request_id
 from .service import (
     AccountNotFoundError,
@@ -145,6 +148,7 @@ class ActivityQueryRequest(BaseModel):
     issuer_bank_code: str | None = None
     event_type_code: str | None = None
     card_code: str | None = None
+    card_network_code: str | None = None
     lifecycle_status: int | None = None
     verification_status: int | None = None
     created_by: str | None = None
@@ -168,6 +172,8 @@ def create_app(
     auth_service: AuthService | None = None,
     card_catalog_service: CardCatalogService | None = None,
     file_storage: FileStorage | None = None,
+    activity_detail_rate_limit: int | None = None,
+    activity_reloader: Any = None,
 ) -> FastAPI:
     configure_logging()
     catalog_repository = getattr(service, "catalog_repository", None)
@@ -194,8 +200,34 @@ def create_app(
     file_signing_secret = os.getenv("FILE_URL_SIGNING_SECRET", "dev-insecure-file-signing-secret").encode("utf-8")
     file_url_ttl_seconds = max(60, int(os.getenv("FILE_URL_TTL_SECONDS", "900")))
 
-    app = FastAPI()
+    @asynccontextmanager
+    async def lifespan(app_instance):
+        task = None
+        if activity_reloader is not None:
+            # 每个 worker 进程各跑一个轮询任务，索引在 interval 内追平 MySQL
+            task = asyncio.create_task(activity_reloader.run_forever())
+            logger.info("activity.reload.started")
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                logger.info("activity.reload.stopped")
+
+    app = FastAPI(lifespan=lifespan)
     logger = get_logger("bonusraders.http")
+    detail_limiter = SlidingWindowRateLimiter(
+        limit=(
+            activity_detail_rate_limit
+            if activity_detail_rate_limit is not None
+            else int(os.getenv("ACTIVITY_DETAIL_RATE_LIMIT", "120"))
+        ),
+        window_seconds=int(os.getenv("ACTIVITY_DETAIL_RATE_WINDOW_SECONDS", "60")),
+    )
     app.state.service = service
     app.state.user_card_service = user_card_service
     app.state.card_catalog_service = card_catalog_service
@@ -203,6 +235,7 @@ def create_app(
     app.state.resend_webhook_service = resend_webhook_service
     app.state.auth_service = auth_service
     app.state.file_storage = file_storage
+    app.state.activity_reloader = activity_reloader
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     # ------------------------------------------------------------------
@@ -577,6 +610,59 @@ def create_app(
         user_id = require_user_id(request, body.user_id)
         return user_card_service.list_matching_activities({"user_id": user_id}).to_dict()
 
+    @app.get("/api/activity-index/matches")
+    async def activity_index_matches(request: Request) -> Any:
+        """按 tantivy 索引返回当前用户可参与的活动（游标分页）。
+
+        与旧的 ``/api/account/activity-matches`` 并行存在：旧的走 wool_activities
+        的集合交集，新的走 activity 索引（地区/分行/邀约/名额都参与过滤）。
+        索引未就绪时返回 503，让调用方区分「没有活动」和「索引没建」。
+        """
+
+        from .activity_matcher import get_engine
+        from .activity_query import build_context, build_user_cards, serialize_match_page
+
+        engine = get_engine()
+        if engine.row_count == 0:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": "活动索引尚未就绪",
+                    "error_code": "ACTIVITY_INDEX_NOT_READY",
+                },
+            )
+
+        body = AccountIdentityRequest.model_validate(dict(request.query_params))
+        user_id = require_user_id(request, body.user_id)
+
+        params = request.query_params
+        try:
+            page_size = min(max(int(params.get("page_size") or "20"), 1), 50)
+        except ValueError:
+            raise ValidationError("page_size: must be an integer") from None
+        pay_amount = None
+        if params.get("pay_amount"):
+            try:
+                pay_amount = float(params["pay_amount"])
+            except ValueError:
+                raise ValidationError("pay_amount: must be a number") from None
+            if pay_amount < 0:
+                raise ValidationError("pay_amount: must not be negative")
+
+        holdings = user_card_service.list_user_cards({"user_id": user_id, "page_size": 100})
+        cards = build_user_cards(card_catalog_service.repository, holdings.items)
+        context = build_context(
+            cards,
+            keyword=params.get("keyword"),
+            merchant=params.get("merchant"),
+            pay_amount=pay_amount,
+        )
+        try:
+            page = engine.match_page(context, page_size=page_size, cursor=params.get("cursor"))
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from None
+        return serialize_match_page(page)
+
     @app.post("/api/account/activity-matches/notify")
     async def notify_account_activity_matches(request: Request) -> dict[str, Any]:
         payload = await request.json() if await request.body() else {}
@@ -611,7 +697,36 @@ def create_app(
 
     @app.get("/api/activities/{activity_id}")
     async def get_public_activity(activity_id: int, request: Request) -> dict[str, Any]:
-        activity = service.get_activity(activity_id)
+        """对外活动详情。
+
+        只允许读已上线活动；不存在、未审核、已下线、已删除一律返回同样的 404，
+        不让调用方区分「不存在」与「不可见」。再按会话/IP 限流，抬高按 id 遍历的成本。
+        """
+
+        identity = getattr(request.state, "current_user_id", None) or (
+            request.client.host if request.client else "anonymous"
+        )
+        allowed, retry_after = detail_limiter.hit(f"activity-detail:{identity}")
+        if not allowed:
+            logger.warning(
+                "activity detail rate limited",
+                extra={
+                    "event": "activity.detail.rate_limited",
+                    "request_id": getattr(request.state, "request_id", None),
+                    "user_id": getattr(request.state, "current_user_id", None),
+                    "retry_after_seconds": retry_after,
+                },
+            )
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "error": "请求过于频繁，请稍后再试",
+                    "error_code": "RATE_LIMITED",
+                    "retry_after_seconds": retry_after,
+                },
+                headers={"Retry-After": str(retry_after)},
+            )
+        activity = service.get_visible_activity(activity_id)
         account = getattr(request.state, "current_account", None)
         if account is not None and account.status == int(AccountStatus.ACTIVE):
             return serialize_activity_payload(request, activity, audience="member")
@@ -623,9 +738,6 @@ def create_app(
         payload = query.model_dump(exclude_none=True)
         payload["lifecycle_status"] = int(LifecycleStatus.ONLINE)
         result = service.list_activities(payload)
-        activity_repository = service.repository
-        for item in result.items:
-            item.card_codes = activity_repository.list_activity_cards(item.id)
         return {
             "items": [serialize_activity_payload(request, item, audience="public") for item in result.items],
             "total": result.total,

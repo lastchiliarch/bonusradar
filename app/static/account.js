@@ -5,6 +5,14 @@ const accountState = {
   editingCardId: null,
 };
 
+const indexMatchState = {
+  items: [],
+  cursor: null,
+  keyword: "",
+  loading: false,
+  ready: true,
+};
+
 document.addEventListener("DOMContentLoaded", () => {
   void initializeAccountPage();
 });
@@ -19,6 +27,14 @@ function bindAccountEvents() {
   document.getElementById("request-email-change-form").addEventListener("submit", handleRequestEmailChange);
   document.getElementById("confirm-email-change-form").addEventListener("submit", handleConfirmEmailChange);
   document.getElementById("push-preference-form").addEventListener("submit", handleUpdatePushPreference);
+  document.getElementById("index-match-filter-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    indexMatchState.keyword = document.getElementById("index-match-keyword").value.trim();
+    void loadIndexMatches({ reset: true });
+  });
+  document.getElementById("index-match-more").addEventListener("click", () => {
+    void loadIndexMatches({ reset: false });
+  });
 }
 
 async function hydrateAccountIdentity() {
@@ -36,6 +52,7 @@ async function loadProfileForCurrentSession() {
   renderAccountProfile(response.data);
   await loadMyCards();
   await loadMatchedActivities();
+  await loadIndexMatches({ reset: true });
   setMessage("account-profile-message", `已登录：${response.data.username || response.data.user_uid}`);
 }
 
@@ -165,6 +182,101 @@ async function loadMatchedActivities() {
     return;
   }
   renderMatchedActivities(response.data.items || []);
+}
+
+async function loadIndexMatches({ reset }) {
+  const status = document.getElementById("index-match-status");
+  const moreButton = document.getElementById("index-match-more");
+  if (indexMatchState.loading) return;
+  indexMatchState.loading = true;
+  if (reset) {
+    indexMatchState.items = [];
+    indexMatchState.cursor = null;
+    status.textContent = "加载中…";
+  }
+  const params = new URLSearchParams();
+  if (indexMatchState.keyword) params.set("keyword", indexMatchState.keyword);
+  if (!reset && indexMatchState.cursor) params.set("cursor", indexMatchState.cursor);
+  params.set("page_size", "10");
+  const response = await fetchJson(`/api/activity-index/matches?${params.toString()}`);
+  indexMatchState.loading = false;
+  if (!response.ok) {
+    // 索引未就绪是 503，不能当成「没有活动」展示
+    indexMatchState.ready = false;
+    status.textContent = response.data?.error || response.error || "索引未就绪";
+    renderIndexMatches();
+    moreButton.classList.add("hidden");
+    return;
+  }
+  indexMatchState.ready = true;
+  indexMatchState.items = reset
+    ? response.data.items || []
+    : indexMatchState.items.concat(response.data.items || []);
+  indexMatchState.cursor = response.data.next_cursor || null;
+  const total = response.data.total || 0;
+  status.textContent = total
+    ? `共 ${total} 个活动，已展示 ${indexMatchState.items.length} 个（索引构建于 ${formatBeijingDateTime(
+        new Date((response.data.index_built_at || 0) * 1000).toISOString()
+      )}）`
+    : "当前没有匹配到的活动";
+  moreButton.classList.toggle("hidden", !indexMatchState.cursor);
+  renderIndexMatches();
+}
+
+function renderIndexMatches() {
+  const listRoot = document.getElementById("index-match-list");
+  if (!indexMatchState.ready) {
+    listRoot.innerHTML = "";
+    return;
+  }
+  if (!indexMatchState.items.length) {
+    listRoot.innerHTML = "";
+    return;
+  }
+  listRoot.innerHTML = indexMatchState.items
+    .map((item) => {
+      const cards = (item.matched_cards || []).map((card) => escapeHtml(card.card_name)).join("、") || "-";
+      const tiers = (item.tiers || [])
+        .map(
+          (tier) =>
+            `<span>满 ${formatAmount(tier.threshold_amount)} 减 ${formatAmount(tier.discount_amount)}</span>`
+        )
+        .join("");
+      const warnings = (item.warnings || [])
+        .map((warning) => `<span class="badge badge-pending">${escapeHtml(warning)}</span>`)
+        .join(" ");
+      const degraded =
+        item.confidence === "degraded"
+          ? '<span class="badge badge-pending">未填发卡地，可能包含非本行活动</span>'
+          : "";
+      return `
+        <article class="activity-card">
+          <div class="activity-card-header">
+            <div>
+              <h4>${escapeHtml(item.title)}</h4>
+              <p class="muted">命中卡片：${cards}</p>
+            </div>
+            <span class="badge badge-ready">月约 ${formatAmount(item.monthly_value)} 元</span>
+          </div>
+          <div class="activity-card-meta">
+            <span>年化约 ${formatAmount(item.annual_value)} 元</span>
+            <span>${escapeHtml(item.frequency || "")} × ${item.max_times || 1}</span>
+            ${item.discount_max && item.discount_max > item.discount_amount
+              ? `<span>最高可减 ${formatAmount(item.discount_max)}</span>`
+              : ""}
+          </div>
+          <div class="activity-card-meta">${tiers}</div>
+          <div class="activity-card-meta">${degraded}${warnings}</div>
+          ${item.detail ? `<p class="muted">${escapeHtml(item.detail)}</p>` : ""}
+        </article>
+      `;
+    })
+    .join("");
+}
+
+function formatAmount(value) {
+  const number = Number(value || 0);
+  return Number.isInteger(number) ? String(number) : number.toFixed(2);
 }
 
 function renderCardList(cards) {

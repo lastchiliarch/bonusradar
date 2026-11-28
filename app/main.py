@@ -5,6 +5,8 @@ import os
 
 import uvicorn
 
+from .activity_matcher import get_engine
+from .activity_reload import build_reloader_from_env
 from .account_support import (
     InMemoryVerificationCodeStore,
     create_email_sender_from_env,
@@ -108,6 +110,8 @@ def main() -> None:
         print(f"memory backend seeded: {counts['issuers']} issuers, {counts['card_products']} card products")
 
     services = build_services(repository)
+    # 索引是派生视图：ACTIVITY_INDEX_ENABLED=1 时才启用轮询重载
+    reloader = build_reloader_from_env(get_engine(), getattr(repository, "_fetch_all", None))
     app = create_app(
         services["service"],
         user_card_service=services["user_card_service"],
@@ -115,6 +119,7 @@ def main() -> None:
         resend_webhook_service=services["resend_webhook_service"],
         auth_service=services["auth_service"],
         card_catalog_service=services["catalog_service"],
+        activity_reloader=reloader,
     )
     uvicorn.run(app, host=args.host, port=args.port)
 

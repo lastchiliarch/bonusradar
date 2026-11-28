@@ -84,8 +84,7 @@ async function renderActivity(activity, currentAccount) {
       .join(" / ") || "-";
   document.getElementById("public-hero-summary").classList.remove("hidden");
   document.getElementById("public-event-type").textContent = activity.event_type_label || "-";
-  const cardRule =
-    [activity.card_type_restriction_label, activity.card_level_requirement_label].filter(Boolean).join(" / ") || "公开信息";
+  const cardRule = await renderCardRule(activity);
   const timeRange = formatBeijingRange(activity.start_at, activity.end_at);
   const sourceText = detailFallback(
     activity,
@@ -139,6 +138,41 @@ function renderEstimatedValueBadge(amount) {
   return `<span class="value-badge detail-value-badge">${escapeHtml(formatEstimatedValue(amount))}</span>`;
 }
 
+let activityCardNameCache = null;
+
+async function loadActivityCardNameMap() {
+  if (activityCardNameCache) return activityCardNameCache;
+  const map = {};
+  const response = await fetchJson("/api/meta/card-catalog");
+  if (response.ok) {
+    const items = response.data?.card_products?.items || [];
+    items.forEach((item) => {
+      map[item.code] = item.alias ? `${item.display_name}（${item.alias}）` : item.display_name;
+    });
+  }
+  activityCardNameCache = map;
+  return map;
+}
+
+// 「适用卡限制」= 真实挂的卡（activity_cards）+ 卡组织 / 卡种 / 等级限制标签
+async function renderCardRule(activity) {
+  const names = await loadActivityCardNameMap();
+  const parts = [];
+  const codes = Array.isArray(activity.card_codes) ? activity.card_codes : [];
+  if (codes.length) {
+    parts.push(codes.map((code) => names[code] || code).join("、"));
+  }
+  const restriction = [
+    activity.card_network_label,
+    activity.card_type_restriction_label,
+    activity.card_level_requirement_label,
+  ]
+    .filter(Boolean)
+    .join(" / ");
+  if (restriction) parts.push(restriction);
+  return parts.join(" ｜ ") || "不限卡（全部已收录卡）";
+}
+
 function activityDetailCardLabel(card) {
   return card.alias || card.product_name || card.product_code || "这张卡";
 }
@@ -151,31 +185,35 @@ async function renderCardMatchHint(activity, currentAccount) {
     panel.classList.add("hidden");
     return;
   }
-  const response = await fetchJson("/api/user/cards");
+  panel.classList.remove("hidden");
+
+  // 能不能命中只看匹配接口的结论，不在前端另造一套发卡行/等级判断
+  const response = await fetchJson("/api/account/activity-matches");
   if (!response.ok) {
-    panel.classList.add("hidden");
+    title.textContent = "暂时无法判断是否适配";
+    copy.textContent = "匹配服务暂时不可用，可以先看完整规则自行确认。";
     return;
   }
-  const cards = response.data.items || [];
-  panel.classList.remove("hidden");
-  if (!cards.length) {
+  const items = response.data.items || [];
+  if (!items.length) {
     title.textContent = "你还没有录入自己的卡";
     copy.textContent = "先去添加一张卡，后面判断这类活动是否适合你会更快。";
     return;
   }
-  const sameIssuer = cards.filter((card) => card.issuer_code && card.issuer_code === activity.issuer_bank_code);
-  if (sameIssuer.length) {
-    title.textContent = "你已经有可能适配这条活动的卡";
-    copy.textContent = `优先关注 ${activityDetailCardLabel(sameIssuer[0])}，它和当前活动的发卡行一致。`;
+  const hit = items.find((item) => item.activity?.id === activity.id);
+  if (hit) {
+    const matched = (hit.matched_cards || []).map(activityDetailCardLabel).join("、");
+    title.textContent = "你的卡命中了这条活动";
+    copy.textContent = `命中卡：${matched}。规则与门槛已展开，建议报名前再核对一次官方页面。`;
     return;
   }
-  if (cards.length) {
-    title.textContent = "暂时没找到同发卡行的卡";
-    copy.textContent = `你持有的 ${activityDetailCardLabel(cards[0])} 不属于这家银行，仍然可以先看完整规则确认是否适用。`;
-    return;
-  }
-  title.textContent = "暂时没找到明显匹配的卡";
-  copy.textContent = "你仍然可以先看完整规则；如果后面添加了更多卡片，再回来会更容易判断。";
+  const names = await loadActivityCardNameMap();
+  const codes = Array.isArray(activity.card_codes) ? activity.card_codes : [];
+  const scope = codes.length ? codes.map((code) => names[code] || code).join("、") : "";
+  title.textContent = "你当前持有的卡不在适用范围";
+  copy.textContent = scope
+    ? `这条活动只挂在这些卡上：${scope}。你持有的卡都不在其中。`
+    : "这条活动按卡组织 / 卡种 / 等级限制适用人群，你持有的卡都不满足。";
 }
 
 function persistAccountContext(account) {

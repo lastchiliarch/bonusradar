@@ -109,6 +109,28 @@
           </div>
           <div id="account-match-empty" class="empty-state">加载账户后，这里会根据你已录入的卡片自动展示当前可匹配的上线活动。</div>
           <div id="account-match-list" class="activity-list"></div>
+
+          <div class="divider"></div>
+
+          <div class="panel-header">
+            <div>
+              <p class="section-title">Index Matches</p>
+              <h3>按索引匹配（含地区 / 分行 / 名额）</h3>
+            </div>
+          </div>
+          <p class="muted">走新的 activity 索引：按「月化价值」排序，支持折扣除区间与阶梯档位。索引未就绪时会提示而不是当成没有活动。</p>
+          <form id="index-match-filter-form" class="form-grid">
+            <label class="full-width">
+              <span>关键词（可选）</span>
+              <input id="index-match-keyword" name="keyword" type="text" placeholder="例如：立减 / 里程 / 加油" />
+            </label>
+            <div class="full-width">
+              <button class="primary-button" type="submit">刷新匹配</button>
+            </div>
+          </form>
+          <div id="index-match-status" class="muted"></div>
+          <div id="index-match-list" class="activity-list"></div>
+          <button id="index-match-more" class="ghost-button top-gap hidden" type="button">加载更多</button>
         </article>
 
         <aside class="main-content">

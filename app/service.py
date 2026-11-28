@@ -76,6 +76,10 @@ class ActivityNotFoundError(Exception):
     pass
 
 
+# 对外展示类接口统一用它，不区分“不存在”与“不可见”
+PUBLIC_ACTIVITY_NOT_FOUND_MESSAGE = "activity not found"
+
+
 class InvalidStateTransitionError(Exception):
     pass
 
@@ -155,6 +159,19 @@ class ActivityService:
         activity = self.repository.get_activity(activity_id)
         if activity is None:
             raise ActivityNotFoundError(f"activity {activity_id} not found")
+        return activity
+
+    def get_visible_activity(self, activity_id: int) -> Activity:
+        """只返回对外可见（已上线）的活动，供公开展示类接口使用。
+
+        不可见与不存在必须返回**完全相同**的错误，否则调用方可以靠响应差异
+        探测某个 id 是否存在、处于什么状态（即按 id 遍历）。因此这里不拼 id。
+        投稿人自己查看待审稿件请走 `/api/user/activities`（按会话过滤的列表接口）。
+        """
+
+        activity = self.repository.get_activity(activity_id)
+        if activity is None or activity.lifecycle_status != int(LifecycleStatus.ONLINE):
+            raise ActivityNotFoundError(PUBLIC_ACTIVITY_NOT_FOUND_MESSAGE)
         return activity
 
     def update_activity(self, activity_id: int, payload: dict) -> Activity:

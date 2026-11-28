@@ -362,7 +362,7 @@ class MySQLRepository(
             [*values, query.page_size, offset],
         )
         return ActivityListResult(
-            items=[self._to_activity(row) for row in rows],
+            items=self._to_activities(rows),
             total=total,
             page=query.page,
             page_size=query.page_size,
@@ -377,7 +377,7 @@ class MySQLRepository(
             """,
             (int(LifecycleStatus.ONLINE),),
         )
-        return [self._to_activity(row) for row in rows]
+        return self._to_activities(rows)
 
     def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
         self._replace_activity_cards(activity_id, card_codes)
@@ -404,7 +404,7 @@ class MySQLRepository(
             """,
             [int(LifecycleStatus.ONLINE), *card_codes],
         )
-        return [self._to_activity(row) for row in rows]
+        return self._to_activities(rows)
 
     def list_push_targets(self, activity_id: int | None, user_id: str | None) -> list[dict[str, Any]]:
         where = ["a.lifecycle_status = %s", "d.activity_id IS NULL"]
@@ -1088,13 +1088,39 @@ class MySQLRepository(
                 (activity_id, code),
             )
 
-    def _to_activity(self, row: dict[str, Any]) -> Activity:
+    def _to_activity(self, row: dict[str, Any], card_codes: list[str] | None = None) -> Activity:
         payload = dict(row)
         payload["estimated_value_amount"] = (
             float(payload["estimated_value_amount"]) if payload.get("estimated_value_amount") is not None else None
         )
-        payload["card_codes"] = self.list_activity_cards(payload["id"])
+        payload["card_codes"] = (
+            self.list_activity_cards(payload["id"]) if card_codes is None else card_codes
+        )
         return Activity(**payload)
+
+    def _to_activities(self, rows: list[dict[str, Any]]) -> list[Activity]:
+        """批量转 Activity：一次取完整页的 card_codes（消灭 N+1）。"""
+
+        cards = self.list_activity_cards_many([row["id"] for row in rows])
+        return [self._to_activity(row, cards.get(row["id"], [])) for row in rows]
+
+    def list_activity_cards_many(self, activity_ids: list[int]) -> dict[int, list[str]]:
+        if not activity_ids:
+            return {}
+        unique_ids = list(dict.fromkeys(int(value) for value in activity_ids))
+        placeholders = ", ".join(["%s"] * len(unique_ids))
+        rows = self._fetch_all(
+            f"""
+            SELECT activity_id, product_code FROM activity_cards
+            WHERE activity_id IN ({placeholders})
+            ORDER BY activity_id, product_code
+            """,
+            unique_ids,
+        )
+        grouped: dict[int, list[str]] = {activity_id: [] for activity_id in unique_ids}
+        for row in rows:
+            grouped.setdefault(int(row["activity_id"]), []).append(row["product_code"])
+        return grouped
 
     def _to_issuer(self, row: dict[str, Any]) -> Issuer:
         return Issuer(
