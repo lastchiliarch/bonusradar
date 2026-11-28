@@ -30,6 +30,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+from bisect import bisect_left
 import threading
 import time
 from dataclasses import dataclass
@@ -242,6 +243,7 @@ class ActivityMatchEngine:
             activity_map: dict[int, dict[str, Any]] = {}
             now = int(time.time())
             valid_rows, rejected = split_valid_rows(rows)
+            self._assign_value_scores(valid_rows)
             if rejected:
                 logger.warning(
                     "activity.reload.rejected count=%d first_errors=%s",
@@ -299,6 +301,41 @@ class ActivityMatchEngine:
                 self._last_reload_ms,
             )
             return len(activity_map)
+
+    @staticmethod
+    def _assign_value_scores(rows: Sequence[dict[str, Any]]) -> None:
+        """派生 ``value_score``（1-9）：按 monthly_value 的分位映射。
+
+        规则（见文档 §5.5）：
+        * 抽奖类没有期望值（``discount_amount=0``）→ ``None``，不进排序；
+        * ``raw_json.value_score`` 是运营手工覆盖开关，优先于派生；
+        * 有门槛且折算率 < 0.5% 的凑数活动降一档。
+
+        只在索引构建期算：分位需要全量样本，逐行算不出「分位」。
+        """
+
+        distinct = sorted({float(row["monthly_value"] or 0) for row in rows})
+        for row in rows:
+            override = row["raw_json"].get("value_score")
+            if override is not None:
+                try:
+                    row["value_score"] = min(9, max(1, int(override)))
+                except (TypeError, ValueError):
+                    row["value_score"] = None
+                continue
+            reward = float(row["discount_amount"] or 0)
+            if row["reward_form"] == "lottery" and reward <= 0:
+                row["value_score"] = None
+                continue
+            if len(distinct) <= 1:
+                score = 5
+            else:
+                position = bisect_left(distinct, float(row["monthly_value"] or 0))
+                score = 1 + round(8 * position / (len(distinct) - 1))
+            threshold = float(row["threshold_amount"] or 0)
+            if threshold > 0 and reward / threshold * 100 < 0.5:
+                score = max(1, score - 1)
+            row["value_score"] = score
 
     @staticmethod
     def _register_title_tokenizer(tantivy: Any, index: Any) -> Any:
@@ -536,6 +573,7 @@ class ActivityMatchEngine:
                     "reward_form": act["reward_form"],
                     "frequency": act["frequency"],
                     "max_times": act["max_times"],
+                    "value_score": act.get("value_score"),
                     "confidence": confidence,
                     "confidence_reasons": list(reasons),
                 }
@@ -611,6 +649,7 @@ class ActivityMatchEngine:
                     "max_times": best["max_times"],
                     "tier_count": len(tiers),
                     "tiers": tiers,
+                    "value_score": best.get("value_score"),
                     "matched_cards": entry["cards"],
                     "confidence": "degraded" if entry["reasons"] else "exact",
                     "confidence_reasons": sorted(entry["reasons"]),

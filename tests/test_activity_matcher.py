@@ -301,6 +301,60 @@ class ActivityMatchEngineTest(unittest.TestCase):
         filled = build_cards("31", ["ICBC_PLATINUM"], issue_region="31")
         self.assertNotIn("g_icbc_sz", self.groups(filled))
 
+    # -- value_score 派生 -------------------------------------------------
+
+    def test_value_score_is_percentile_derived(self):
+        scores = {
+            doc_id: row.get("value_score")
+            for doc_id, row in self.engine._snapshot.activity_map.items()
+        }
+        self.assertEqual(9, scores[3], "月化价值最高的活动应拿 9 分")
+        self.assertEqual(1, min(score for score in scores.values() if score is not None))
+        ordered = sorted(
+            (
+                row["monthly_value"],
+                row["value_score"],
+            )
+            for row in self.engine._snapshot.activity_map.values()
+            if row["value_score"] is not None
+        )
+        self.assertEqual(ordered, sorted(ordered, key=lambda pair: (pair[0], pair[1])))
+
+    def test_manual_value_score_override_wins(self):
+        engine = ActivityMatchEngine()
+        engine.reload_from_db_rows(
+            [
+                act(90, "g90", "手工定分活动", raw_json={"value_score": 3}),
+                act(91, "g91", "普通活动", discount_amount=100.0, monthly_value=100.0),
+            ]
+        )
+        self.assertEqual(3, engine._snapshot.activity_map[90]["value_score"])
+
+    def test_lottery_without_expected_value_has_no_score(self):
+        engine = ActivityMatchEngine()
+        engine.reload_from_db_rows(
+            [
+                act(
+                    92,
+                    "g92",
+                    "抽奖但没填期望值",
+                    reward_form="lottery",
+                    discount_amount=0.0,
+                    monthly_value=0.0,
+                ),
+                act(93, "g93", "正常活动", discount_amount=10.0, monthly_value=10.0),
+            ]
+        )
+        self.assertIsNone(engine._snapshot.activity_map[92]["value_score"])
+
+    def test_match_output_carries_value_score(self):
+        hits = self.engine.match(
+            MatchContext(cards=build_cards("4201", ["BOCOM_PLATINUM"]), now_ts=NOW)
+        )
+        king = next(item for item in hits if item["group_id"] == "g_bocom_king")
+        self.assertIsNotNone(king["value_score"])
+        self.assertIsNotNone(king["tiers"][0]["value_score"])
+
     # -- 价值与聚合 -------------------------------------------------------
 
     def test_match_activity_finds_any_tier(self):

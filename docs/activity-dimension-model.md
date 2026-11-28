@@ -487,10 +487,10 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 
 - 奖励字段落地：`threshold_amount / discount_amount / discount_max / frequency / max_times /
   monthly_value` 已是新表字段与派生口径 ✅
-- `value_score` 改为派生：**未做**。它需要「全表分位」，而分位是索引构建期才知道的信息；
-  当前排序直接用 `monthly_value`，`value_score` 只在旧表沿用。要做的话建议在
-  `ActivityMatchEngine.reload_from_db_rows` 里按分位回填并写回 `raw_json.value_score`，
-  不要退化成逐行固定阈值（会与「分位」语义不符）
+- `value_score` 改为派生 ✅：索引构建期按 `monthly_value` 分位映射 1-9
+  （`ActivityMatchEngine._assign_value_scores`）。三条规则已落地：
+  抽奖类无期望值 → `None`；`raw_json.value_score` 手工覆盖优先；门槛 >0 且折算率 <0.5% 降一档。
+  匹配结果与账户页/首页展示「价值分 X/9」；公共 payload 仍读 `raw_json.value_score` 覆盖值
 - `quota_status` 由运营手改：SQL 模板在 `docs/ops-runbook.md` §3.1 ✅
 - 卡目录补齐 ✅（13 个缺失产品，目录 45 款 / 27 家发卡行）
 - `card_requests` 同产品 ≥3 人（去重后）自动置顶 ✅，列表返回 `request_count` / `pinned`

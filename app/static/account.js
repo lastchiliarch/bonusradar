@@ -296,6 +296,7 @@ function renderIndexMatches() {
           <div class="activity-card-meta">
             <span>年化约 ${formatAmount(item.annual_value)} 元</span>
             <span>${escapeHtml(item.frequency || "")} × ${item.max_times || 1}</span>
+            ${item.value_score ? `<span>价值分 ${item.value_score}/9</span>` : ""}
             ${item.discount_max && item.discount_max > item.discount_amount
               ? `<span>最高可减 ${formatAmount(item.discount_max)}</span>`
               : ""}

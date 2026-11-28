@@ -350,6 +350,7 @@ function renderMatchedCards(matches, { limit = 3 } = {}) {
         <div class="activity-card-meta">
           ${matchedCardLabels}
           ${tiers}
+          ${!legacy && match.value_score ? `<span class="meta-pill">价值分 ${match.value_score}/9</span>` : ""}
           ${warnings}
         </div>
         <div class="activity-card-actions top-gap">
