@@ -482,8 +482,10 @@ class MySQLRepository(
         )
         return rows, int(total_row["total"]) if total_row else 0
 
-    def get_activity_row(self, activity_id: int) -> dict[str, Any] | None:
-        return self._fetch_one("SELECT * FROM activity WHERE id = %s AND status = 1", (activity_id,))
+    def get_activity_row(self, activity_id: int, *, only_online: bool = True) -> dict[str, Any] | None:
+        if only_online:
+            return self._fetch_one("SELECT * FROM activity WHERE id = %s AND status = 1", (activity_id,))
+        return self._fetch_one("SELECT * FROM activity WHERE id = %s", (activity_id,))
 
     def upsert_activity_row(self, row: dict[str, Any]) -> None:
         now = utc_now()

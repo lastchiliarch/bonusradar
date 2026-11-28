@@ -18,6 +18,7 @@ from .account_support import (
     generate_verification_code,
     hash_verification_code,
 )
+from .activity_bridge import is_bridge_row, legacy_activity_to_row
 from .activity_import import ImportResult, import_activity_rows as _import_activity_rows
 from .activity_public import to_public_activity
 from .activity_row import ActivityRowError
@@ -219,6 +220,82 @@ class ActivityService:
             return configured
         return "activity" if self.repository.count_activity_rows() else "legacy"
 
+    def _issuer_country(self, issuer_code: str | None) -> str | None:
+        if self.catalog_repository is None or not issuer_code:
+            return None
+        issuer = self.catalog_repository.get_issuer(issuer_code)
+        return issuer.country_code if issuer is not None else None
+
+    def _bridge_legacy_activity(self, activity: Activity, *, status: int) -> bool:
+        """旧表上线/下架同步到新表。失败只记日志——审核流程不能被桥接拖垮。"""
+
+        existing = self.repository.get_activity_row(activity.id, only_online=False)
+        if existing is not None and not is_bridge_row(existing):
+            self.logger.warning(
+                "legacy activity bridge skipped: id already used by imported row",
+                extra={
+                    "event": "activity.bridge.conflict",
+                    "activity_id": activity.id,
+                    "status": status,
+                },
+            )
+            return False
+        row = legacy_activity_to_row(
+            activity,
+            issuer_country=self._issuer_country(activity.issuer_bank_code),
+            status=status,
+        )
+        try:
+            self.repository.upsert_activity_row(row)
+        except Exception:  # noqa: BLE001 - 桥接是尽力而为，不能影响审核主流程
+            self.logger.exception(
+                "legacy activity bridge failed",
+                extra={
+                    "event": "activity.bridge.failed",
+                    "activity_id": activity.id,
+                    "status": status,
+                },
+            )
+            return False
+        self.logger.info(
+            "legacy activity bridged",
+            extra={
+                "event": "activity.bridge.synced",
+                "activity_id": activity.id,
+                "status": status,
+            },
+        )
+        return True
+
+    def backfill_legacy_activity_rows(self, *, dry_run: bool = False) -> dict[str, int | bool]:
+        """把旧表里已上线的活动一次性补进新表（切换数据源前必须跑）。"""
+
+        activities = self.repository.list_online_activities()
+        result: dict[str, int | bool] = {
+            "total": len(activities),
+            "synced": 0,
+            "skipped": 0,
+            "dry_run": dry_run,
+        }
+        for activity in activities:
+            existing = self.repository.get_activity_row(activity.id, only_online=False)
+            if existing is not None and not is_bridge_row(existing):
+                result["skipped"] = int(result["skipped"]) + 1
+                self.logger.warning(
+                    "legacy backfill skipped: id already used by imported row",
+                    extra={"event": "activity.bridge.conflict", "activity_id": activity.id},
+                )
+                continue
+            if dry_run:
+                result["synced"] = int(result["synced"]) + 1
+                continue
+            if self._bridge_legacy_activity(activity, status=1):
+                result["synced"] = int(result["synced"]) + 1
+            else:
+                result["skipped"] = int(result["skipped"]) + 1
+        self.logger.info("legacy activities backfilled", extra={"event": "activity.bridge.backfill", **result})
+        return result
+
     def import_activity_rows(self, rows, *, dry_run: bool = False) -> ImportResult:
         """把线报行写进新 activity 表；不合格行落 activity_rejected（见 activity_import）。"""
 
@@ -353,6 +430,7 @@ class ActivityService:
         self.repository.log_status_transition(
             activity_id, activity.lifecycle_status, updated.lifecycle_status, "publish", None, operator_user_id, now
         )
+        self._bridge_legacy_activity(updated, status=1)
         return updated
 
     def offline_activity(self, activity_id: int, operator_user_id: str, reason: str | None) -> Activity:
@@ -374,6 +452,7 @@ class ActivityService:
         self.repository.log_status_transition(
             activity_id, activity.lifecycle_status, updated.lifecycle_status, "offline", reason, operator_user_id, now
         )
+        self._bridge_legacy_activity(updated, status=0)
         return updated
 
     def delete_activity(self, activity_id: int, operator_user_id: str, reason: str | None) -> Activity:
@@ -395,6 +474,7 @@ class ActivityService:
         self.repository.log_status_transition(
             activity_id, activity.lifecycle_status, updated.lifecycle_status, "delete", reason, operator_user_id, now
         )
+        self._bridge_legacy_activity(updated, status=0)
         return updated
 
     # ------------------------------------------------------------------

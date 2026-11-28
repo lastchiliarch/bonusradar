@@ -456,7 +456,8 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 不能混用。用户没填资料时详情页会显示 `region_missing` / `issue_region_missing` 的放宽提示。
 
 > 迁移期注意：两套 id 空间不同，公共页按**整表**切换数据源（`ACTIVITY_PUBLIC_SOURCE=auto|activity|legacy`），
-> 不按 id 混读。新表写入后，索引与公共详情用同一批 id，「查看详情」才能对上。
+> 不按 id 混读。桥接行复用旧 id，所以旧详情链接不会断；但运营导入的新表行如果和旧活动撞 id，
+> 桥接会跳过并打 `activity.bridge.conflict`，导入时请规划好 id 段。
 
 ## 7. 实施路线
 

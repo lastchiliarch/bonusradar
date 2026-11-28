@@ -102,8 +102,11 @@ class ActivityRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def get_activity_row(self, activity_id: int) -> dict[str, Any] | None:
-        """只返回 status=1（在线）的行；下线与不存在对调用方一致。"""
+    def get_activity_row(self, activity_id: int, *, only_online: bool = True) -> dict[str, Any] | None:
+        """默认只返回 status=1（在线）的行；下线与不存在对公共调用方一致。
+
+        ``only_online=False`` 给双写桥用：下线/删除时也要能找到已有行。
+        """
         raise NotImplementedError
 
     @abstractmethod

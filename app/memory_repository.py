@@ -262,9 +262,11 @@ class MemoryRepository(
         start = max(0, int(offset))
         return rows[start : start + max(1, int(limit))], total
 
-    def get_activity_row(self, activity_id: int) -> dict[str, Any] | None:
+    def get_activity_row(self, activity_id: int, *, only_online: bool = True) -> dict[str, Any] | None:
         row = self.activity_rows.get(int(activity_id))
-        if row is None or int(row.get("status", 1)) != 1:
+        if row is None:
+            return None
+        if only_online and int(row.get("status", 1)) != 1:
             return None
         return row
 

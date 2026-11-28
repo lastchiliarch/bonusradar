@@ -231,6 +231,33 @@ FROM activity_rejected ORDER BY id DESC LIMIT 20;
 可见性窗口：写库只改 MySQL，索引按 `ACTIVITY_RELOAD_INTERVAL_SECONDS`（默认 30s）轮询追平；
 公共页同理。要立刻看到，单 worker 重启进程即可。
 
+### 从旧表切到新表（一次性）
+
+代码里的上下线已经双写：旧表 `publish` 会把活动按契约写进新表（**复用旧 id**，
+带 `raw_json.bridge="legacy_wool"` 标记），`offline`/`delete` 会把新表行置为下架。
+历史数据需要一次性回填：
+
+```bash
+# 1) 先看会同步多少条、有没有 id 撞车
+python -m app.main sync-legacy-activities --dry-run
+
+# 2) 真回填（幂等，可重复跑）
+python -m app.main sync-legacy-activities
+
+# 3) 验证公共页已经切到新表（新表有行后 auto 自动切）
+curl -s "$APP_BASE_URL/api/activities?page=1&page_size=1" | head -c 300
+```
+
+桥接规则（重要）：
+
+* 新表行 id = 旧活动 id，所以旧详情链接不需要改；
+* 新表里已有 **非桥接行**（运营用 `import-activities` 导入的）时，同 id 的旧活动
+  **跳过并打 `activity.bridge.conflict` 日志**，绝不覆盖运营数据——迁移期请给导入数据
+  留出与旧表不重叠的 id 段；
+* 桥接失败只记日志，不影响审核/发布主流程；
+* 旧表没有可信地区码，桥接行的 `regions` / `issue_regions` 一律 `["ALL"]`（宁可多匹配），
+  需要地区精度就用 `import-activities` 重新录。
+
 公共页数据源开关（`ACTIVITY_PUBLIC_SOURCE`）：
 
 | 值 | 行为 |
