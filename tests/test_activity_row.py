@@ -1,0 +1,103 @@
+"""activity 行契约：填充流程的唯一入口。"""
+
+from __future__ import annotations
+
+import json
+import unittest
+
+from app.activity_row import (
+    ActivityRowError,
+    coerce_activity_row,
+    validate_activity_row,
+)
+
+BASE = {
+    "id": 1,
+    "group_id": "g1",
+    "title": "建行满1000减50",
+    "start_time": 1_800_000_000,
+    "end_time": 1_800_000_000 + 86_400,
+}
+
+
+class ActivityRowContractTest(unittest.TestCase):
+    def test_minimal_row_gets_defaults(self):
+        row = coerce_activity_row(dict(BASE))
+        self.assertEqual(row["regions"], ["ALL"])
+        self.assertEqual(row["issue_regions"], ["ALL"])
+        self.assertEqual(row["merchant_regions"], ["ALL"])
+        self.assertEqual(row["countries"], ["CN"])
+        self.assertEqual(row["quota_status"], ["UNKNOWN"])
+        self.assertEqual(row["audience"], ["ALL"])
+        self.assertEqual(row["frequency"], "once")
+
+    def test_missing_required_field_rejected(self):
+        row = dict(BASE)
+        row.pop("title")
+        errors = validate_activity_row(row)
+        self.assertTrue(any(e.startswith("title") for e in errors))
+        with self.assertRaises(ActivityRowError):
+            coerce_activity_row(row)
+
+    def test_empty_array_rejected(self):
+        """空数组在 tantivy 里不产生 term，必须显式写 ['ALL']。"""
+        row = dict(BASE, regions=[])
+        self.assertTrue(any("空数组" in e for e in validate_activity_row(row)))
+
+    def test_end_before_start_rejected(self):
+        row = dict(BASE, start_time=10, end_time=5)
+        self.assertTrue(any("end_time" in e for e in validate_activity_row(row)))
+
+    def test_unknown_enum_is_rejected(self):
+        """枚举拼错必须报错，不能静默降级——否则会产出一条永久匹配不到的活动。"""
+        row = dict(BASE, audience="vip", quota_status="exhausted")
+        errors = validate_activity_row(row)
+        self.assertTrue(any(e.startswith("audience") for e in errors))
+        self.assertTrue(any(e.startswith("quota_status") for e in errors))
+        with self.assertRaises(ActivityRowError):
+            coerce_activity_row(row)
+
+    def test_json_string_columns(self):
+        row = coerce_activity_row(
+            dict(
+                BASE,
+                regions=json.dumps(["HA", "ZZ"]),
+                banks=json.dumps(["CCB"]),
+                raw_json=json.dumps({"description": "x"}),
+            )
+        )
+        self.assertEqual(row["regions"], ["HA", "ZZ"])
+        self.assertEqual(row["banks"], ["CCB"])
+        self.assertEqual(row["raw_json"], {"description": "x"})
+
+    def test_three_region_fields_are_independent(self):
+        row = coerce_activity_row(
+            dict(BASE, issue_regions=["HA"], regions=["HB"], merchant_regions=["WH", "HG"])
+        )
+        self.assertEqual(row["issue_regions"], ["HA"])
+        self.assertEqual(row["regions"], ["HB"])
+        self.assertEqual(row["merchant_regions"], ["WH", "HG"])
+
+    def test_monthly_value_is_derived(self):
+        row = coerce_activity_row(
+            dict(BASE, discount_amount=10, frequency="weekly", max_times=4)
+        )
+        self.assertEqual(row["monthly_value"], 160.0)
+
+    def test_explicit_monthly_value_wins(self):
+        row = coerce_activity_row(dict(BASE, discount_amount=10, monthly_value=999))
+        self.assertEqual(row["monthly_value"], 999.0)
+
+    def test_lottery_uses_expected_value_via_discount_amount(self):
+        """抽奖类必须把期望值填进 discount_amount，不能用面额上限。"""
+        row = coerce_activity_row(
+            dict(BASE, reward_form="LOTTERY", discount_amount=6.0, discount_max=188.0,
+                 frequency="daily", max_times=1)
+        )
+        self.assertEqual(row["reward_form"], "lottery")
+        # 日限1次 × 30 天 × 期望值 6 元；max_times 是「每个周期内次数」，不是「一个月总次数」
+        self.assertEqual(row["monthly_value"], 180.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
