@@ -484,12 +484,15 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 
 ### P1 —— 价值结构化 + 目录补齐
 
-- 奖励字段落地，`value_score` 改为派生，保留手工覆盖开关（运营兜底）
-- `quota_status` 由运营手改（参考 `docs/ops-runbook.md` 的 SQL 模板）
-- 卡目录补 13 个缺失产品（附录 A 的 ⚠️ 项，已在 `app/card_catalog_seed.py` 补齐：
-  农行 Visa 全球 / 运通 / Visa 商务、浦发借记、光大借记、邮储、广发、华夏、上海银行、
-  宁波银行、江苏银行、长沙银行、武汉农商行）；`card_requests` 的"同产品 ≥3 人请求自动置顶"
-  仍未做
+- 奖励字段落地：`threshold_amount / discount_amount / discount_max / frequency / max_times /
+  monthly_value` 已是新表字段与派生口径 ✅
+- `value_score` 改为派生：**未做**。它需要「全表分位」，而分位是索引构建期才知道的信息；
+  当前排序直接用 `monthly_value`，`value_score` 只在旧表沿用。要做的话建议在
+  `ActivityMatchEngine.reload_from_db_rows` 里按分位回填并写回 `raw_json.value_score`，
+  不要退化成逐行固定阈值（会与「分位」语义不符）
+- `quota_status` 由运营手改：SQL 模板在 `docs/ops-runbook.md` §3.1 ✅
+- 卡目录补齐 ✅（13 个缺失产品，目录 45 款 / 27 家发卡行）
+- `card_requests` 同产品 ≥3 人（去重后）自动置顶 ✅，列表返回 `request_count` / `pinned`
 
 ### P2 —— 场景、叠加、风险（已落地）
 

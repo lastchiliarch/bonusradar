@@ -58,6 +58,28 @@ class UserCardFlowTest(HarnessTestCase):
         self.assertEqual("accepted", reviewed.status)
         self.assertEqual("ops@example.com", reviewed.reviewed_by)
 
+    def test_three_distinct_requesters_are_pinned(self) -> None:
+        """同产品 ≥3 人请求自动置顶；同一个人重复提交不算。"""
+        for index in range(3):
+            account = self.h.create_account(f"requester{index}")
+            self.h.catalog_service.create_card_request(
+                account.user_uid, {"input_text": "招行经典白PLUS"}
+            )
+        # 同一个人重复提交，不应凑成热度
+        for _ in range(3):
+            self.h.catalog_service.create_card_request(
+                self.user_id, {"input_text": "民生百夫长"}
+            )
+
+        body = self.h.catalog_service.list_card_requests({"status": "pending"})
+        first = body["items"][0]
+        self.assertEqual("招行经典白PLUS", first["input_text"])
+        self.assertTrue(first["pinned"])
+        self.assertEqual(3, first["request_count"])
+        dupe = next(item for item in body["items"] if item["input_text"] == "民生百夫长")
+        self.assertFalse(dupe["pinned"])
+        self.assertEqual(1, dupe["request_count"])
+
     def test_binding_the_same_card_twice_returns_existing(self) -> None:
         first = self.h.client.post(
             "/api/user/cards", json={"product_code": "hsbc_hk_pulse"}

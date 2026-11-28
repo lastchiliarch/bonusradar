@@ -728,12 +728,41 @@ class CardCatalogService:
         )
 
     def list_card_requests(self, payload: dict) -> dict[str, Any]:
+        """待办队列：同产品 ≥3 人请求自动置顶（需求热度优先于提交时间）。"""
+
         status = payload.get("status") or "pending"
         if status not in CARD_REQUEST_STATUSES + ("all",):
             raise ValidationError("status is invalid")
         limit = ActivityService._coerce_positive_int(payload.get("limit"), "limit", default=50, upper_bound=200)
-        items = self.repository.list_card_requests(status=None if status == "all" else status, limit=limit)
-        return {"items": [item.to_dict() for item in items], "total": len(items)}
+        # 多取一些再做热度统计，避免 limit 截断把第 3 条同类请求截掉
+        items = self.repository.list_card_requests(
+            status=None if status == "all" else status, limit=min(limit * 4, 200)
+        )
+
+        def group_key(item: CardRequest) -> str:
+            return " ".join(item.input_text.strip().lower().split())
+
+        # 按「不同用户」计数：同一个人重复提交不算需求热度
+        requesters: dict[str, set[str]] = {}
+        for item in items:
+            if item.status == "pending":
+                requesters.setdefault(group_key(item), set()).add(item.user_id)
+
+        def request_count(item: CardRequest) -> int:
+            return len(requesters.get(group_key(item), set()))
+
+        def sort_key(item: CardRequest) -> tuple[int, int, int]:
+            count = request_count(item)
+            return (1 if count >= 3 else 0, count, item.id)
+
+        items = sorted(items, key=sort_key, reverse=True)[:limit]
+        return {
+            "items": [
+                {**item.to_dict(), "request_count": request_count(item), "pinned": request_count(item) >= 3}
+                for item in items
+            ],
+            "total": len(items),
+        }
 
     def review_card_request(self, request_id: int, payload: dict, reviewed_by: str | None) -> CardRequest:
         status = payload.get("status")
