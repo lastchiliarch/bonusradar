@@ -234,7 +234,7 @@ CREATE TABLE `activity` (
 );
 ```
 
-用户侧仍需要两个字段：
+用户侧字段（已在 `app/mysql_schema.py` 建表 + 迁移段落地，见 P0 第 1、2 步）：
 
 ```sql
 ALTER TABLE `users`
@@ -244,6 +244,19 @@ ALTER TABLE `users`
 ALTER TABLE `user_cards`
   ADD `issue_region` VARCHAR(12) DEFAULT NULL;  -- 省或市；NULL = 用户没填，不做发卡地约束
 ```
+
+**地区码口径（已实现）**：统一用 **GB/T 2260**，省级 2 位、市级 4 位（如河南 `41`、郑州 `4101`）。
+码表与校验在 `app/regions.py`（数据 `app/regions_data.py`，生成脚本
+`scripts/generate_region_data.py`），活动侧与用户侧共用同一套码：
+
+* 接口层接受中文名或码，统一规范化（`河南` / `41` 等价）；
+* 未知地区、城市不属于所选省份一律 400，不静默降级；
+* 采集入口：`PATCH /api/account/region`（账户页「我所在的省市」）与卡片创建/编辑里的发卡地
+  （`POST /api/user/cards`、`PUT /api/user/cards/{id}` 的 `issue_region`），码表通过
+  `GET /api/meta/regions` 下发；
+* 未填的用户地区**不放宽成「只匹配国家级活动」**：引擎不加地区约束（放行全部），
+  结果标 `confidence=degraded` 并在 `confidence_reasons` 里给出 `region_missing` /
+  `issue_region_missing`，前端据此提示补全。
 
 > 旧表上的 `region_code` / `card_network_code` / `card_level_requirement` 等字段不再演进。
 
@@ -419,19 +432,42 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 开启后 `create_app` 的 lifespan 会在启动时建索引、关闭时取消任务；
 `reloader.stats()` 暴露 `fingerprint / failures / last_error / engine.stats()`。
 
+### 6.8 前端切流（已实现）
+
+| 页面 | 主路径 | 兜底 |
+|---|---|---|
+| 首页 | `GET /api/activity-index/matches?page_size=20` | 索引 503 时回退 `/api/account/activity-matches`，并在状态标签注明「索引未就绪，暂用旧匹配」 |
+| 账户页 | `GET /api/activity-index/matches`（游标分页 + 关键词 + 金额过滤） | 只展示 503 提示，不再重复渲染旧匹配面板 |
+| 活动详情 | `GET /api/activity-index/matches/{activity_id}` | 返回 `in_index=false`（旧表活动）或 503 时，回退旧的卡交集匹配 |
+
+旧的 `/api/account/activity-matches` **降级为兜底**，新代码不再调用。详情页的单条接口除
+`matched` 外还返回 `in_index`，用来在迁移期区分「新表活动」和「旧表活动」——两者 id 空间不同，
+不能混用。用户没填资料时详情页会显示 `region_missing` / `issue_region_missing` 的放宽提示。
+
+> 迁移期注意：两套 id 空间不同，公共页按**整表**切换数据源（`ACTIVITY_PUBLIC_SOURCE=auto|activity|legacy`），
+> 不按 id 混读。新表写入后，索引与公共详情用同一批 id，「查看详情」才能对上。
+
 ## 7. 实施路线
 
-### P0 —— 地区维度（唯一结构性变更，1 张表 + 3 个列）
+### P0 —— 地区维度（唯一结构性变更）
 
-| 步骤 | 文件 | 内容 |
-|---|---|---|
-| 1 | `app/mysql_schema.py` | `users` 加地区、`user_cards` 加 `issue_region`、`wool_activities` 加 `issue_regions`/`merchant_regions` |
-| 2 | `docs/mysql-schema.sql` | 同步 DDL |
-| 3 | `app/models.py` | `RegionCode` 校验（省/市两级白名单） |
-| 4 | `app/repository.py` | 接口：`get_user_regions()` / 改 `list_matched_activities()` 签名 |
-| 5 | `app/mysql_repository.py` | 新匹配 SQL（见 §5.1），返回 `match_confidence` |
-| 6 | `app/memory_repository.py` | 同语义实现（两份必须一致） |
-| 7 | `tests/` | 回归：本文件附录 A/B 转成 fixture，断言 precision = 100%、recall 不降 |
+| 步骤 | 文件 | 内容 | 状态 |
+|---|---|---|---|
+| 1 | `app/mysql_schema.py` | `users` 加地区、`user_cards` 加 `issue_region`、新表 `activity` 三列地区 | ✅ |
+| 2 | `docs/mysql-schema.sql` | 同步 DDL | ✅ |
+| 3 | `app/regions.py` + `app/models.py` | GB/T 2260 省市两级白名单与校验（未知码 400） | ✅ |
+| 4 | `app/regions.py` / `activity_query.py` | 用户地区候选集 `{省, 市}`，仓储 → 引擎的翻译层 | ✅ |
+| 5 | `app/activity_matcher.py` | 三个地区约束进索引过滤 + `confidence_reasons` | ✅ |
+| 6 | `app/memory_repository.py` / `mysql_repository.py` | 两份实现同步（账号地区 + 卡发卡地） | ✅ |
+| 7 | `tests/` | 地区白名单、未填放行 / 填了过滤、接口往返（附录 A/B 全量 fixture 仍未固化） | ⏳ 部分 |
+
+新表写入 + 公共页读数（原「下一步」）：
+
+| 步骤 | 文件 | 内容 | 状态 |
+|---|---|---|---|
+| 8 | `app/activity_import.py` + `main.py import-activities` | 校验 → upsert，不合格行落 `activity_rejected` | ✅ |
+| 9 | `app/activity_public.py` | 新表行 → 公共活动 payload（旧形状，前端零改动） | ✅ |
+| 10 | `app/http_app.py` + `ACTIVITY_PUBLIC_SOURCE` | 公共列表/详情整表切源，`legacy` 可回滚 | ✅ |
 
 验收：附录 A/B 的 456 个对上，precision ≥ 95%，recall ≥ 现状。
 

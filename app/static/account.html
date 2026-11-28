@@ -91,6 +91,32 @@
 
           <div class="panel-header">
             <div>
+              <p class="section-title">Region</p>
+              <h3>我所在的省市</h3>
+            </div>
+          </div>
+          <p class="muted">
+            选填。填了才会按地区筛选活动；不填时我们会放宽地区匹配，并在结果上标注「未填所在地区」，不会因此漏掉活动。
+          </p>
+          <form id="account-region-form" class="form-grid">
+            <label>
+              <span>省份</span>
+              <select id="account-region-province" name="province_code"></select>
+            </label>
+            <label>
+              <span>城市</span>
+              <select id="account-region-city" name="city_code"></select>
+            </label>
+            <div class="full-width form-actions">
+              <button class="primary-button" type="submit">保存地区</button>
+              <span id="account-region-message" class="inline-message"></span>
+            </div>
+          </form>
+
+          <div class="divider"></div>
+
+          <div class="panel-header">
+            <div>
               <p class="section-title">My Cards</p>
               <h3>我已录入的卡片</h3>
             </div>
@@ -104,21 +130,13 @@
           <div class="panel-header">
             <div>
               <p class="section-title">Matched Activities</p>
-              <h3>按我的持卡匹配到的活动</h3>
+              <h3>按我的卡匹配到的活动</h3>
             </div>
           </div>
-          <div id="account-match-empty" class="empty-state">加载账户后，这里会根据你已录入的卡片自动展示当前可匹配的上线活动。</div>
-          <div id="account-match-list" class="activity-list"></div>
-
-          <div class="divider"></div>
-
-          <div class="panel-header">
-            <div>
-              <p class="section-title">Index Matches</p>
-              <h3>按索引匹配（含地区 / 分行 / 名额）</h3>
-            </div>
-          </div>
-          <p class="muted">走新的 activity 索引：按「月化价值」排序，支持折扣除区间与阶梯档位。索引未就绪时会提示而不是当成没有活动。</p>
+          <p class="muted">
+            唯一主路径：卡 + 地区 + 发卡分行 + 邀约/名额一起参与过滤，按「月化价值」排序，支持阶梯档位。
+            资料没填全时会放宽匹配并标注原因；索引未就绪会明确提示，而不是当成没有活动。
+          </p>
           <form id="index-match-filter-form" class="form-grid">
             <label class="full-width">
               <span>关键词（可选）</span>
@@ -198,7 +216,7 @@
       </section>
     </main>
 
-    <script src="/static/common.js?v=20260505"></script>
-    <script src="/static/account.js?v=20260505"></script>
+    <script src="/static/common.js?v=20261130"></script>
+    <script src="/static/account.js?v=20261130"></script>
   </body>
 </html>

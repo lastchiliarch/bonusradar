@@ -4,15 +4,14 @@
 * 卡目录 -> ``UserCard``（网络/等级/卡种/国家从 ``card_products`` + ``issuers`` join 出来）
 * 引擎返回 -> HTTP payload
 
-## 已知缺口（有意的，不是 TODO 忘写）
+地区资料来自两处，都是用户选填：
 
-用户侧的地区资料（``users.city_code`` / ``user_cards.issue_region``）还没有采集入口，
-所以这里把 ``regions`` 留空、``issue_region`` 留 ``None``：
+* ``users.province_code`` / ``users.city_code`` -> ``UserCard.regions``（人所在省市）
+* ``user_cards.issue_region`` -> ``UserCard.issue_region``（这张卡在哪发）
 
-* ``issue_region`` 为空 → 引擎**不加**发卡地约束（按产品决策），结果标 ``degraded``
-* ``regions`` 为空 → 退化成「只匹配国家」，``regions`` 限定的活动不会命中
-
-等资料采集上线后，只要在这里填上两个字段，其它层不用改。
+未填时**不加对应约束**（放行），结果由引擎标 ``degraded`` 并给出原因
+（``region_missing`` / ``issue_region_missing``）。漏报比误报更难被发现，
+所以这里永远不能因为资料缺失就把活动静默过滤掉。
 """
 
 from __future__ import annotations
@@ -41,11 +40,18 @@ DEFAULT_LEVEL_WEIGHT = 20
 DEFAULT_COUNTRY = "CN"
 
 
-def build_user_cards(catalog_repository: Any, user_cards: Iterable[Any]) -> list[UserCard]:
-    """把 ``user_cards`` 行 + 卡目录 join 成引擎输入。目录里查不到的卡直接跳过。
+def build_user_cards(
+    catalog_repository: Any,
+    user_cards: Iterable[Any],
+    user_regions: Sequence[str] = (),
+) -> list[UserCard]:
+    """把 ``user_cards`` 行 + 卡目录 + 用户所在地区 join 成引擎输入。
 
-    跳过而不是报错：目录允许缺失（``card_requests`` 会补），一条缺卡不该让整个
-    查询失败，也不该让用户看到一条匹配不上的活动。
+    ``user_regions`` 是 ``regions.user_region_candidates()`` 的结果（省、市），
+    空元组表示用户没填地区 —— 引擎会放行并标 degraded。
+
+    目录里查不到的卡直接跳过：目录允许缺失（``card_requests`` 会补），
+    一条缺卡不该让整个查询失败，也不该让用户看到一条匹配不上的活动。
     """
     issuer_country: dict[str, str] = {}
     result: list[UserCard] = []
@@ -62,16 +68,21 @@ def build_user_cards(catalog_repository: Any, user_cards: Iterable[Any]) -> list
                 card_id=str(getattr(card, "id", "")),
                 card_name=product.alias or product.display_name or card.product_code,
                 country=issuer_country[issuer_code],
-                regions=(),  # 用户地区资料未采集，见模块 docstring
+                regions=tuple(user_regions),
                 bank=issuer_code,
                 network=(product.network_code or "unionpay").upper(),
                 card_type=(product.type_code or "credit").upper(),
                 level_weight=LEVEL_WEIGHTS.get((product.level_code or "").lower(), DEFAULT_LEVEL_WEIGHT),
                 product_id=product.code.upper(),
-                issue_region=None,
+                issue_region=getattr(card, "issue_region", None),
             )
         )
     return result
+
+
+def serialize_match_item(item: dict[str, Any]) -> dict[str, Any]:
+    """单条命中结果的对外形状（详情页用），与列表项保持同一套字段。"""
+    return _serialize_item(item)
 
 
 def serialize_match_page(page: dict[str, Any]) -> dict[str, Any]:
@@ -109,11 +120,13 @@ def _serialize_item(item: dict[str, Any]) -> dict[str, Any]:
                 "frequency": tier.get("frequency"),
                 "max_times": int(tier.get("max_times") or 1),
                 "confidence": tier.get("confidence"),
+                "confidence_reasons": tier.get("confidence_reasons", []),
             }
             for tier in item.get("tiers", [])
         ],
         "matched_cards": item.get("matched_cards", []),
         "confidence": item.get("confidence"),
+        "confidence_reasons": item.get("confidence_reasons", []),
         "merchant_regions": item.get("merchant_regions", []),
         "warnings": item.get("warnings", []),
         "detail": item.get("detail", ""),

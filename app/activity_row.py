@@ -18,6 +18,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
+from .regions import is_region_code
+
 ALL = "ALL"
 
 #: 集合字段 -> 默认值（缺省即通配）
@@ -50,10 +52,11 @@ REWARD_FORM_OPTIONS = (
     "GIFT",
 )
 
-#: 需要做「地区码」长度校验的字段；banks/product_ids 等枚举值不受此限制
-REGION_FIELDS = ("countries", "regions", "issue_regions", "merchant_regions")
+#: 做地区码校验的字段（``countries`` 是国家码，单独按长度校验）
+REGION_FIELDS = ("regions", "issue_regions", "merchant_regions")
+COUNTRY_FIELD = "countries"
 
-#: 地区 token：``ALL`` 或 GB/T 2260 的省级(2 位)/市级(4/6 位)码
+#: 地区 token：``ALL`` 或 GB/T 2260 的省级(2 位)/市级(4 位)码，白名单见 ``app/regions``
 MIN_REGION_TOKEN_LEN = 2
 MAX_REGION_TOKEN_LEN = 12
 
@@ -110,8 +113,17 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return {}
 
 
+def _scalar(value: Any) -> Any:
+    """枚举列在契约里是单值，但 ``coerce_activity_row`` 会把 audience/quota_status
+    包成 list；从库里读回来再校验时要能接受这两种形状。"""
+
+    if isinstance(value, (list, tuple)):
+        return value[0] if value else None
+    return value
+
+
 def _as_enum(value: Any, options: tuple[str, ...], default: str) -> str:
-    token = str(value or default).strip().upper()
+    token = str(_scalar(value) or default).strip().upper()
     if token not in options:
         return default
     return token
@@ -146,13 +158,20 @@ def validate_activity_row(row: Mapping[str, Any]) -> list[str]:
         if isinstance(raw, (list, tuple)) and not raw:
             errors.append(f"{name}: 不允许空数组，请用 ['{default}']")
             continue
-        if name not in REGION_FIELDS:
-            continue
-        for token in _as_list(raw, default):
-            if ALL == token:
-                continue
-            if not (MIN_REGION_TOKEN_LEN <= len(token) <= MAX_REGION_TOKEN_LEN):
-                errors.append(f"{name}: 非法地区码 {token!r}")
+        if name in REGION_FIELDS:
+            for token in _as_list(raw, default):
+                if ALL == token:
+                    continue
+                if not is_region_code(token):
+                    errors.append(
+                        f"{name}: 非法地区码 {token!r}（需要 GB/T 2260 省 2 位 / 市 4 位）"
+                    )
+        elif name == COUNTRY_FIELD:
+            for token in _as_list(raw, default):
+                if ALL == token:
+                    continue
+                if not (MIN_REGION_TOKEN_LEN <= len(token) <= MAX_REGION_TOKEN_LEN):
+                    errors.append(f"{name}: 非法国家码 {token!r}")
 
     for name, options in (
         ("audience", AUDIENCE_OPTIONS),
@@ -160,7 +179,7 @@ def validate_activity_row(row: Mapping[str, Any]) -> list[str]:
         ("frequency", FREQUENCY_OPTIONS),
         ("reward_form", REWARD_FORM_OPTIONS),
     ):
-        token = str(row.get(name) or "").strip().upper()
+        token = str(_scalar(row.get(name)) or "").strip().upper()
         if token and token not in options:
             errors.append(f"{name}: 必须是 {options} 之一，收到 {token!r}")
 

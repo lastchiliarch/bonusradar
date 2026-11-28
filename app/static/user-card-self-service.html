@@ -74,6 +74,17 @@
                 </select>
               </label>
               <label><span>昵称</span><input name="nickname" placeholder="Pulse" maxlength="40" /></label>
+              <label>
+                <span>发卡地 · 省（选填）</span>
+                <select id="self-card-issue-province" name="issue_region_province"></select>
+              </label>
+              <label>
+                <span>发卡地 · 市（选填）</span>
+                <select id="self-card-issue-city" name="issue_region_city"></select>
+              </label>
+              <p class="muted full-width">
+                发卡地用于匹配「分行专属」活动，比如苏州工行的 500-88。不填时不限制发卡地，但这类活动会标为置信度降级。
+              </p>
               <div class="full-width form-actions">
                 <button id="self-card-submit-btn" class="primary-button" type="submit">保存我的卡</button>
                 <span id="self-card-form-message" class="inline-message"></span>
@@ -113,7 +124,7 @@
       </section>
     </main>
 
-    <script src="/static/common.js?v=20260505"></script>
-    <script src="/static/user-card-self-service.js?v=20260505"></script>
+    <script src="/static/common.js?v=20261130"></script>
+    <script src="/static/user-card-self-service.js?v=20261130"></script>
   </body>
 </html>

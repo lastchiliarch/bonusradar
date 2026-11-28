@@ -134,6 +134,118 @@ class ActivityIndexApiTest(unittest.TestCase):
         self.engine.reload_from_db_rows([row(1)])
         self.assertEqual(self.query(pay_amount="-1").status_code, 400)
 
+    # -- 单条活动（详情页切流） -------------------------------------------
+
+    def test_single_activity_match_state(self):
+        self.engine.reload_from_db_rows([row(1, regions=["41"]), row(2, regions=["41"])])
+        response = self.h.client.get("/api/activity-index/matches/1")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["matched"])
+        self.assertEqual(body["user_card_count"], 1)
+        self.assertIn("region_missing", body["item"]["confidence_reasons"])
+
+        self.assertTrue(body["in_index"])
+        missing = self.h.client.get("/api/activity-index/matches/999").json()
+        self.assertFalse(missing["matched"])
+        self.assertFalse(missing["in_index"], "旧表活动不在新索引里，前端要能回退")
+        self.assertIsNone(missing["item"])
+
+    def test_single_activity_match_requires_index(self):
+        self.engine.reload_from_db_rows([])
+        response = self.h.client.get("/api/activity-index/matches/1")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error_code"], "ACTIVITY_INDEX_NOT_READY")
+
+    def test_single_activity_match_without_cards(self):
+        """没有卡的会话要能和「卡不在范围」区分开。"""
+        self.h.create_account("nocards2")
+        self.h.login_as("nocards2")
+        self.engine.reload_from_db_rows([row(1)])
+        body = self.h.client.get("/api/activity-index/matches/1").json()
+        self.assertFalse(body["matched"])
+        self.assertEqual(body["user_card_count"], 0)
+
+    # -- 地区维度（步骤 1 + 2） -------------------------------------------
+
+    def test_region_metadata_is_public(self):
+        response = self.h.client.get("/api/meta/regions")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertIn({"code": "41", "label": "河南省"}, body["provinces"])
+        self.assertIn({"code": "4101", "label": "郑州市"}, body["cities"]["41"])
+
+    def test_user_region_restricts_matches(self):
+        """未填地区 → 放行 + degraded；填了地区就必须过滤。"""
+        self.engine.reload_from_db_rows([row(1, regions=["41"])])
+        body = self.query().json()
+        self.assertEqual(body["total"], 1)
+        self.assertEqual(body["items"][0]["confidence"], "degraded")
+        self.assertIn("region_missing", body["items"][0]["confidence_reasons"])
+
+        other = self.h.client.patch(
+            "/api/account/region", json={"province_code": "32", "city_code": "3205"}
+        )
+        self.assertEqual(other.status_code, 200)
+        self.assertEqual(other.json()["province_code"], "32")
+        self.assertEqual(self.query().json()["total"], 0, "苏州用户不该看到河南活动")
+
+        same = self.h.client.patch(
+            "/api/account/region", json={"province_code": "41", "city_code": "4101"}
+        )
+        self.assertEqual(same.status_code, 200)
+        self.assertEqual(self.query().json()["total"], 1)
+
+    def test_card_issue_region_round_trip(self):
+        """发卡地是用户选填，填了才参与发卡地约束，并且能清空。"""
+        self.engine.reload_from_db_rows([row(1, issue_regions=["3205"])])
+        cards = self.h.client.get("/api/user/cards").json()["items"]
+        card_id = cards[0]["id"]
+        self.assertIsNone(cards[0]["issue_region"])
+
+        response = self.h.client.put(
+            f"/api/user/cards/{card_id}",
+            json={"user_id": self.user_id, "issue_region": "3205"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["issue_region"], "3205")
+        self.assertEqual(self.query().json()["total"], 1)
+
+        cleared = self.h.client.put(
+            f"/api/user/cards/{card_id}",
+            json={"user_id": self.user_id, "issue_region": None},
+        )
+        self.assertEqual(cleared.status_code, 200)
+        self.assertIsNone(cleared.json()["issue_region"])
+        # 未填发卡地 = 不限，活动仍然命中，但置信度降级
+        body = self.query().json()
+        self.assertEqual(body["total"], 1)
+        self.assertIn("issue_region_missing", body["items"][0]["confidence_reasons"])
+
+    def test_exact_confidence_when_both_regions_filled(self):
+        self.engine.reload_from_db_rows([row(1, regions=["41"], issue_regions=["41"])])
+        self.h.client.patch(
+            "/api/account/region", json={"province_code": "41", "city_code": "4101"}
+        )
+        cards = self.h.client.get("/api/user/cards").json()["items"]
+        self.h.client.put(
+            f"/api/user/cards/{cards[0]['id']}",
+            json={"user_id": self.user_id, "issue_region": "41"},
+        )
+        item = self.query().json()["items"][0]
+        self.assertEqual(item["confidence"], "exact")
+        self.assertEqual(item["confidence_reasons"], [])
+
+    def test_unknown_region_is_rejected(self):
+        bad = self.h.client.patch(
+            "/api/account/region", json={"province_code": "99", "city_code": None}
+        )
+        self.assertEqual(bad.status_code, 400)
+        mismatch = self.h.client.patch(
+            "/api/account/region", json={"province_code": "32", "city_code": "4101"}
+        )
+        self.assertEqual(mismatch.status_code, 400)
+
     def test_only_users_own_cards_match(self):
         """没有建行卡的用户拿不到建行活动。"""
         other = self.h.create_account("nocards")

@@ -2,6 +2,9 @@ const homeState = {
   account: null,
   featuredActivities: [],
   matchedActivities: [],
+  //: "index" = activity 索引（主路径）；"legacy" = 索引未就绪时的兜底
+  matchSource: "index",
+  matchNote: "",
   cards: [],
 };
 
@@ -31,14 +34,34 @@ async function loadPersonalData() {
   if (!homeState.account?.user_uid) {
     homeState.cards = [];
     homeState.matchedActivities = [];
+    homeState.matchNote = "";
     return;
   }
-  const [cardsResponse, matchesResponse] = await Promise.all([
+  const [cardsResponse, indexResponse] = await Promise.all([
     fetchJson("/api/user/cards"),
-    fetchJson("/api/account/activity-matches"),
+    fetchJson("/api/activity-index/matches?page_size=20"),
   ]);
   homeState.cards = cardsResponse.ok ? (cardsResponse.data.items || []) : [];
-  homeState.matchedActivities = matchesResponse.ok ? (matchesResponse.data.items || []) : [];
+
+  if (indexResponse.ok) {
+    homeState.matchSource = "index";
+    homeState.matchNote = "";
+    homeState.matchedActivities = indexResponse.data.items || [];
+    return;
+  }
+
+  // 索引是派生视图，未建好（503）时退回旧的卡交集匹配，保证首页不空窗。
+  if (indexResponse.data?.error_code === "ACTIVITY_INDEX_NOT_READY") {
+    homeState.matchSource = "legacy";
+    homeState.matchNote = "活动索引未就绪，暂用旧匹配";
+    const legacyResponse = await fetchJson("/api/account/activity-matches");
+    homeState.matchedActivities = legacyResponse.ok ? (legacyResponse.data.items || []) : [];
+    return;
+  }
+
+  homeState.matchSource = "index";
+  homeState.matchNote = indexResponse.error || "";
+  homeState.matchedActivities = [];
 }
 
 function renderHome() {
@@ -69,6 +92,7 @@ function renderHero() {
       <span class="badge badge-ready">已登录</span>
       <span class="badge badge-online">${escapeHtml(String(homeState.cards.length))} 张卡</span>
       <span class="badge badge-online">${escapeHtml(String(homeState.matchedActivities.length))} 条匹配</span>
+      ${homeState.matchNote ? `<span class="badge badge-pending">${escapeHtml(homeState.matchNote)}</span>` : ""}
     `;
     statusList.innerHTML = `
       <div class="hero-step">
@@ -161,17 +185,17 @@ function renderRecommendedActivities() {
   const title = document.getElementById("home-recommend-title");
   const copy = document.getElementById("home-recommend-copy");
   const list = document.getElementById("home-recommend-list");
-  const items = homeState.account && homeState.matchedActivities.length
-    ? homeState.matchedActivities.slice(0, 3).map((match) => match.activity || {})
-    : homeState.featuredActivities;
+  const personalized = Boolean(homeState.account && homeState.matchedActivities.length);
 
-  title.textContent = homeState.account && homeState.matchedActivities.length
+  title.textContent = personalized
     ? "优先看这些和你更接近的活动"
     : "先从这几条精选活动开始";
-  copy.textContent = homeState.account && homeState.matchedActivities.length
-    ? "这些活动已经和你当前录入的卡有一定重合，优先看它们更容易产生明确结论。"
+  copy.textContent = personalized
+    ? "按卡 + 地区 + 名额筛选出的匹配结果，按每月可拿价值排序，优先看它们更容易产生明确结论。"
     : "首页只放少量精选，不和公开活动页抢角色；如果想完整浏览，再进入公开活动列表。";
-  list.innerHTML = renderActivityCards(items, { emptyTitle: "现在还没有可推荐的活动" });
+  list.innerHTML = personalized
+    ? renderMatchedCards(homeState.matchedActivities, { limit: 3 })
+    : renderActivityCards(homeState.featuredActivities, { emptyTitle: "现在还没有可推荐的活动" });
 }
 
 function renderPersonalArea() {
@@ -227,7 +251,7 @@ function renderPersonalArea() {
     </article>
   `;
   list.innerHTML = homeState.matchedActivities.length
-    ? renderMatchCards(homeState.matchedActivities.slice(0, 3))
+    ? renderMatchedCards(homeState.matchedActivities, { limit: 3 })
     : `
       <div class="empty-state">
         你已经登录，但当前还没有可展示的匹配活动。可以先去添加更多卡，或者直接浏览公开活动。
@@ -264,33 +288,72 @@ function renderActivityCards(items, { emptyTitle }) {
   `).join("");
 }
 
-function renderMatchCards(matches) {
-  return matches.map((match) => {
-    const activity = match.activity || {};
+const MATCH_REASON_LABELS = {
+  region_missing: "未填所在地区",
+  issue_region_missing: "未填发卡地",
+};
+
+function formatPlainAmount(value) {
+  const number = Number(value || 0);
+  return String(Math.round(number * 100) / 100);
+}
+
+/**
+ * 渲染匹配活动。索引结果和旧的卡交集结果都走这里：
+ * 旧结果带 `activity` 字段，索引结果带 `monthly_value` / `confidence_reasons`。
+ */
+function renderMatchedCards(matches, { limit = 3 } = {}) {
+  return matches.slice(0, limit).map((match) => {
+    const legacy = Boolean(match.activity);
+    const activity = legacy ? match.activity || {} : {};
+    const activityId = legacy ? activity.id : match.activity_id;
+    const title = legacy ? activity.title : match.title;
+    const monthlyValue = legacy ? activity.estimated_value_amount : match.monthly_value;
+    const detail = legacy
+      ? activity.summary || activity.reward_detail || activity.event_type_label || ""
+      : match.detail || "";
     const matchedCardLabels = (match.matched_cards || [])
-      .map((card) => card.alias || card.product_name || card.product_code || "已录入卡片")
+      .map((card) => card.card_name || card.alias || card.product_name || card.product_code || "已录入卡片")
       .map((label) => `<span class="meta-pill">${escapeHtml(label)}</span>`)
       .join("");
+    const reasons = (match.confidence_reasons || []).map((reason) => MATCH_REASON_LABELS[reason] || reason);
+    const degraded = !legacy && match.confidence === "degraded"
+      ? `<span class="badge badge-pending">${escapeHtml((reasons.join("，") || "资料不全") + "，已放宽匹配")}</span>`
+      : '<span class="badge badge-ready">已命中</span>';
+    const warnings = (match.warnings || [])
+      .map((warning) => `<span class="badge badge-pending">${escapeHtml(warning)}</span>`)
+      .join("");
+    const tiers = legacy
+      ? ""
+      : (match.tiers || [])
+          .slice(0, 3)
+          .map(
+            (tier) =>
+              `<span class="meta-pill">满 ${formatPlainAmount(tier.threshold_amount)} 减 ${formatPlainAmount(
+                tier.discount_amount
+              )}</span>`
+          )
+          .join("");
     return `
       <article class="activity-card public-activity-card">
         <div class="activity-card-header">
           <div class="activity-card-copy">
             <p class="activity-card-kicker">匹配活动</p>
             <div class="activity-card-title-row">
-              <h4>${escapeHtml(activity.title || "活动")}</h4>
-              ${renderEstimatedValueBadge(activity.estimated_value_amount)}
+              <h4>${escapeHtml(title || "活动")}</h4>
+              <span class="value-badge">月约 ¥${escapeHtml(formatPlainAmount(monthlyValue))}</span>
             </div>
-            <p class="muted activity-card-summary">${escapeHtml(activity.summary || activity.reward_detail || activity.event_type_label || "-")}</p>
+            <p class="muted activity-card-summary">${escapeHtml(detail || "按你的持卡与地区筛出的活动，进详情页看完整规则。")}</p>
           </div>
-          <span class="badge badge-ready">已命中</span>
+          ${degraded}
         </div>
         <div class="activity-card-meta">
-          <span class="meta-pill">${escapeHtml(activity.issuer_bank_name || activity.issuer_bank_code || "-")}</span>
-          <span class="meta-pill">截止 ${escapeHtml(formatBeijingDate(activity.end_at))}</span>
           ${matchedCardLabels}
+          ${tiers}
+          ${warnings}
         </div>
         <div class="activity-card-actions top-gap">
-          <a class="primary-button" href="/activities/${encodeURIComponent(activity.id)}">查看活动详情</a>
+          <a class="primary-button" href="/activities/${encodeURIComponent(activityId)}">查看活动详情</a>
           <a class="ghost-button" href="/account">去账户页继续处理</a>
         </div>
       </article>

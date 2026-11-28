@@ -33,8 +33,10 @@ from .models import (
     utc_now,
 )
 from .rate_limit import SlidingWindowRateLimiter
+from .regions import region_payload
 from .request_context import set_request_id
 from .service import (
+    PUBLIC_ACTIVITY_NOT_FOUND_MESSAGE,
     AccountNotFoundError,
     AccountService,
     ActivityNotFoundError,
@@ -105,17 +107,28 @@ class PushPreferenceRequest(BaseModel):
     push_min_value_amount: float | None = None
 
 
+class RegionPreferenceRequest(BaseModel):
+    """用户所在省市。两项都空 = 清空地区，匹配回到「放宽 + degraded」。"""
+
+    user_id: str | None = None
+    province_code: str | None = None
+    city_code: str | None = None
+
+
 class UserCardCreateRequest(BaseModel):
     user_id: str | None = None
     product_code: str
     nickname: str | None = None
+    #: 发卡地（GB/T 2260 省/市码），选填；None = 不限制发卡地
+    issue_region: str | None = None
 
 
 class UserCardUpdateRequest(BaseModel):
-    """只允许改昵称。卡模板、卡组织、等级由目录决定，不接受用户输入。"""
+    """只允许改昵称与发卡地。卡模板、卡组织、等级由目录决定，不接受用户输入。"""
 
     user_id: str | None = None
     nickname: str | None = None
+    issue_region: str | None = None
 
 
 class UserCardListQueryRequest(BaseModel):
@@ -442,6 +455,47 @@ def create_app(
             return session_user_id
         raise AuthenticationError("AUTH_REQUIRED", "authentication required")
 
+    def require_activity_index_engine():
+        """索引是派生视图：未建索引（0 行）时返回 None，调用方回 503。"""
+
+        from .activity_matcher import get_engine
+
+        engine = get_engine()
+        return engine if engine.row_count else None
+
+    def index_not_ready_response() -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "活动索引尚未就绪", "error_code": "ACTIVITY_INDEX_NOT_READY"},
+        )
+
+    def build_index_context(
+        user_id: str,
+        *,
+        keyword: str | None = None,
+        merchant: str | None = None,
+        pay_amount: float | None = None,
+    ) -> tuple[Any, int]:
+        """把「持仓卡 + 用户所在地区」翻译成引擎上下文，返回 (context, 卡数)。"""
+
+        from .activity_query import build_context, build_user_cards
+        from .regions import user_region_candidates
+
+        holdings = user_card_service.list_user_cards({"user_id": user_id, "page_size": 100})
+        profile = require_account_service().get_profile(user_id)
+        cards = build_user_cards(
+            require_catalog_service().repository,
+            holdings.items,
+            user_region_candidates(profile.province_code, profile.city_code),
+        )
+        context = build_context(
+            cards,
+            keyword=keyword,
+            merchant=merchant,
+            pay_amount=pay_amount,
+        )
+        return context, len(holdings.items)
+
     def require_file_asset_repository():
         if not hasattr(service.repository, "create_file_asset"):
             raise ValidationError("file asset repository is not configured")
@@ -528,6 +582,12 @@ def create_app(
     async def card_catalog_metadata() -> dict[str, Any]:
         return require_catalog_service().metadata()
 
+    @app.get("/api/meta/regions")
+    async def region_metadata() -> dict[str, Any]:
+        """省市码表（GB/T 2260 省 2 位 / 市 4 位），供前端的地区选择器使用。"""
+
+        return region_payload()
+
     @app.get("/api/meta/user-card-options")
     async def user_card_metadata() -> dict[str, Any]:
         """Flat projection of the card catalog for the user-facing pages.
@@ -592,6 +652,14 @@ def create_app(
             user_id, body.current_password, body.new_password
         ).to_dict()
 
+    @app.patch("/api/account/region")
+    async def update_account_region(request: Request) -> dict[str, Any]:
+        body = RegionPreferenceRequest.model_validate(await request.json())
+        user_id = require_user_id(request, body.user_id)
+        return require_account_service().update_region(
+            user_id, body.province_code, body.city_code
+        ).to_dict()
+
     @app.post("/api/account/email/request-bind")
     async def request_email_bind(request: Request) -> dict[str, Any]:
         body = EmailBindRequest.model_validate(await request.json())
@@ -606,6 +674,12 @@ def create_app(
 
     @app.get("/api/account/activity-matches")
     async def get_account_activity_matches(request: Request) -> dict[str, Any]:
+        """旧匹配（wool_activities 卡交集）。
+
+        **已降级为兜底**：主页/账户页/详情页默认走 ``/api/activity-index/matches``，
+        只有索引未就绪（503）时前端才回退到这里。新代码不要再用。
+        """
+
         body = AccountIdentityRequest.model_validate(dict(request.query_params))
         user_id = require_user_id(request, body.user_id)
         return user_card_service.list_matching_activities({"user_id": user_id}).to_dict()
@@ -614,23 +688,15 @@ def create_app(
     async def activity_index_matches(request: Request) -> Any:
         """按 tantivy 索引返回当前用户可参与的活动（游标分页）。
 
-        与旧的 ``/api/account/activity-matches`` 并行存在：旧的走 wool_activities
-        的集合交集，新的走 activity 索引（地区/分行/邀约/名额都参与过滤）。
+        这是主页、账户页和详情页的**唯一主路径**（地区/分行/邀约/名额都参与过滤）。
         索引未就绪时返回 503，让调用方区分「没有活动」和「索引没建」。
         """
 
-        from .activity_matcher import get_engine
-        from .activity_query import build_context, build_user_cards, serialize_match_page
+        from .activity_query import serialize_match_page
 
-        engine = get_engine()
-        if engine.row_count == 0:
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": "活动索引尚未就绪",
-                    "error_code": "ACTIVITY_INDEX_NOT_READY",
-                },
-            )
+        engine = require_activity_index_engine()
+        if engine is None:
+            return index_not_ready_response()
 
         body = AccountIdentityRequest.model_validate(dict(request.query_params))
         user_id = require_user_id(request, body.user_id)
@@ -649,10 +715,8 @@ def create_app(
             if pay_amount < 0:
                 raise ValidationError("pay_amount: must not be negative")
 
-        holdings = user_card_service.list_user_cards({"user_id": user_id, "page_size": 100})
-        cards = build_user_cards(card_catalog_service.repository, holdings.items)
-        context = build_context(
-            cards,
+        context, _ = build_index_context(
+            user_id,
             keyword=params.get("keyword"),
             merchant=params.get("merchant"),
             pay_amount=pay_amount,
@@ -662,6 +726,29 @@ def create_app(
         except ValueError as exc:
             raise ValidationError(str(exc)) from None
         return serialize_match_page(page)
+
+    @app.get("/api/activity-index/matches/{activity_id}")
+    async def activity_index_match(activity_id: int, request: Request) -> Any:
+        """单条活动是否命中当前用户（详情页用），看 group 聚合里的任意档位。"""
+
+        from .activity_query import serialize_match_item
+
+        engine = require_activity_index_engine()
+        if engine is None:
+            return index_not_ready_response()
+
+        body = AccountIdentityRequest.model_validate(dict(request.query_params))
+        user_id = require_user_id(request, body.user_id)
+        context, card_count = build_index_context(user_id)
+        item = engine.match_activity(context, activity_id)
+        return {
+            "activity_id": activity_id,
+            # 迁移期：旧表活动不在新索引里，前端据此回退到旧的卡交集匹配
+            "in_index": engine.has_activity(activity_id),
+            "matched": item is not None,
+            "user_card_count": card_count,
+            "item": None if item is None else serialize_match_item(item),
+        }
 
     @app.post("/api/account/activity-matches/notify")
     async def notify_account_activity_matches(request: Request) -> dict[str, Any]:
@@ -726,17 +813,29 @@ def create_app(
                 },
                 headers={"Retry-After": str(retry_after)},
             )
-        activity = service.get_visible_activity(activity_id)
         account = getattr(request.state, "current_account", None)
-        if account is not None and account.status == int(AccountStatus.ACTIVE):
-            return serialize_activity_payload(request, activity, audience="member")
-        return serialize_activity_payload(request, activity, audience="public")
+        audience = (
+            "member"
+            if account is not None and account.status == int(AccountStatus.ACTIVE)
+            else "public"
+        )
+        # 数据源整表切换：新表有数据时不再读旧表（两套 id 空间不同，混读会串活动）
+        if service.public_activity_source() == "activity":
+            row = service.find_public_activity_row(activity_id)
+            if row is None:
+                raise ActivityNotFoundError(PUBLIC_ACTIVITY_NOT_FOUND_MESSAGE)
+            return service.serialize_activity_row(row, audience=audience)
+
+        activity = service.get_visible_activity(activity_id)
+        return serialize_activity_payload(request, activity, audience=audience)
 
     @app.get("/api/activities")
     async def list_public_activities(request: Request) -> dict[str, Any]:
         query = ActivityQueryRequest.model_validate(dict(request.query_params))
         payload = query.model_dump(exclude_none=True)
         payload["lifecycle_status"] = int(LifecycleStatus.ONLINE)
+        if service.public_activity_source() == "activity":
+            return service.list_public_activity_rows(payload)
         result = service.list_activities(payload)
         return {
             "items": [serialize_activity_payload(request, item, audience="public") for item in result.items],

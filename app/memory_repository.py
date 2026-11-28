@@ -64,6 +64,9 @@ class MemoryRepository(
 
     def __init__(self) -> None:
         self.activities: dict[int, dict[str, Any]] = {}
+        #: 新 activity 表（索引/公共页数据源），键是 id
+        self.activity_rows: dict[int, dict[str, Any]] = {}
+        self.activity_rejected_rows: list[dict[str, Any]] = []
         self.activity_cards: dict[int, list[str]] = {}
         self.activity_status_logs: list[dict[str, Any]] = []
         self.push_dispatches: set[tuple[int, str]] = set()
@@ -229,6 +232,68 @@ class MemoryRepository(
         ]
         rows.sort(key=lambda row: (row["end_at"], -(row["value_score"] or 0), -row["id"]))
         return [self._to_activity(row) for row in rows]
+
+    # -- 新 activity 表（与 MySQL 语义保持一致） -------------------------
+
+    def count_activity_rows(self) -> int:
+        return len(self.activity_rows)
+
+    def list_activity_rows(
+        self,
+        *,
+        keyword: str | None = None,
+        bank: str | None = None,
+        network: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        rows = [row for row in self.activity_rows.values() if int(row.get("status", 1)) == 1]
+        if keyword:
+            needle = keyword.strip().lower()
+            rows = [row for row in rows if needle in str(row.get("title") or "").lower()]
+        if bank:
+            token = bank.strip().upper()
+            rows = [row for row in rows if token in {str(v).upper() for v in row.get("banks") or []}]
+        if network:
+            token = network.strip().upper()
+            rows = [row for row in rows if token in {str(v).upper() for v in row.get("networks") or []}]
+        rows.sort(key=lambda row: (int(row.get("end_time") or 0), -int(row.get("id") or 0)))
+        total = len(rows)
+        start = max(0, int(offset))
+        return rows[start : start + max(1, int(limit))], total
+
+    def get_activity_row(self, activity_id: int) -> dict[str, Any] | None:
+        row = self.activity_rows.get(int(activity_id))
+        if row is None or int(row.get("status", 1)) != 1:
+            return None
+        return row
+
+    def upsert_activity_row(self, row: dict[str, Any]) -> None:
+        now = utc_now()
+        stored = {**row, "created_at": row.get("created_at") or now, "updated_at": now}
+        # 与 MySQL 保持一致：audience / quota_status 在库里是单值，不是 list
+        for column in ("audience", "quota_status"):
+            value = stored.get(column)
+            if isinstance(value, (list, tuple)):
+                stored[column] = value[0] if value else None
+        self.activity_rows[int(stored["id"])] = stored
+
+    def insert_activity_rejected(
+        self,
+        *,
+        payload: dict[str, Any],
+        errors: list[str],
+        source_id: str | None = None,
+        created_at: datetime | None = None,
+    ) -> None:
+        self.activity_rejected_rows.append(
+            {
+                "source_id": source_id,
+                "payload": payload,
+                "errors": list(errors),
+                "created_at": created_at or utc_now(),
+            }
+        )
 
     def _activity_matches_network(self, row: dict[str, Any], network_code: str) -> bool:
         """卡组织筛选：看活动声明的卡组织限制，或挂在的卡里是否有该卡组织的卡。"""
@@ -494,6 +559,7 @@ class MemoryRepository(
             "user_id": command.user_id,
             "product_code": command.product_code,
             "nickname": command.nickname,
+            "issue_region": command.issue_region,
             "created_at": now,
             "updated_at": now,
             "deleted_at": None,
@@ -517,11 +583,13 @@ class MemoryRepository(
         if row is None or row["user_id"] != user_id or row["deleted_at"] is not None:
             return None
         for key, value in asdict(command).items():
-            if key == "clear_nickname" or value is None:
+            if key in {"clear_nickname", "clear_issue_region"} or value is None:
                 continue
             row[key] = value
         if command.clear_nickname:
             row["nickname"] = None
+        if command.clear_issue_region:
+            row["issue_region"] = None
         row["updated_at"] = utc_now()
         return self._to_user_card(row)
 
@@ -598,6 +666,8 @@ class MemoryRepository(
             deleted_at=None,
             created_at=now,
             updated_at=now,
+            province_code=None,
+            city_code=None,
         )
         self._account_seq += 1
         self.accounts[account.user_uid] = account
@@ -641,13 +711,18 @@ class MemoryRepository(
             raise KeyError(f"account {user_uid} not found")
         payload = asdict(account)
         for key, value in asdict(command).items():
-            if key in {"clear_pending_email", "clear_closed_at"} or value is None:
+            if key in {"clear_pending_email", "clear_closed_at", "clear_region", "clear_city"} or value is None:
                 continue
             payload[key] = value
         if command.clear_pending_email:
             payload["pending_email"] = None
         if command.clear_closed_at:
             payload["closed_at"] = None
+        if command.clear_region:
+            payload["province_code"] = None
+            payload["city_code"] = None
+        elif command.clear_city:
+            payload["city_code"] = None
         payload["updated_at"] = utc_now()
         updated = Account(
             **{key: value for key, value in payload.items() if key in Account.__dataclass_fields__}
@@ -866,4 +941,5 @@ class MemoryRepository(
             network_code=product.network_code if product else None,
             level_code=product.level_code if product else None,
             type_code=product.type_code if product else None,
+            issue_region=row.get("issue_region"),
         )

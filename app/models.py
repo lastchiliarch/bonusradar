@@ -576,6 +576,8 @@ class UserCard:
     network_code: str | None = None
     level_code: str | None = None
     type_code: str | None = None
+    #: 发卡地（GB/T 2260 省/市码），用户选填；None = 不限制发卡地，匹配结果标 degraded
+    issue_region: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload = serialize_dataclass(self)
@@ -591,12 +593,16 @@ class CreateUserCardCommand:
     user_id: str
     product_code: str
     nickname: str | None
+    issue_region: str | None = None
 
 
 @dataclass(slots=True)
 class UpdateUserCardCommand:
     nickname: str | None = None
     clear_nickname: bool = False
+    #: 发卡地；None = 本次不改，清空用 ``clear_issue_region``
+    issue_region: str | None = None
+    clear_issue_region: bool = False
 
 
 @dataclass(slots=True)
@@ -725,6 +731,9 @@ class Account:
     deleted_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    #: 用户所在省市（GB/T 2260 省 2 位 / 市 4 位）。未填为 None，匹配时放行并标 degraded
+    province_code: str | None = None
+    city_code: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload = serialize_dataclass(self)
@@ -764,6 +773,11 @@ class UpdateAccountCommand:
     deleted_at: datetime | None = None
     clear_pending_email: bool = False
     clear_closed_at: bool = False
+    #: 所在省市；None = 本次不改，清空用 ``clear_region`` / ``clear_city``
+    province_code: str | None = None
+    city_code: str | None = None
+    clear_region: bool = False
+    clear_city: bool = False
 
 
 @dataclass(slots=True)

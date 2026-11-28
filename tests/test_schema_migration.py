@@ -67,6 +67,7 @@ class SchemaMigrationTest(unittest.TestCase):
             {
                 "card_products": ["code", "display_name", "issuer_code", "network_code", "level_code", "type_code"],
                 "user_cards": ["id", "user_id", "product_code", "user_label", "is_primary", "opened_at"],
+                "users": ["id", "user_uid", "username"],
                 "card_requests": ["id", "user_id", "input_text", "note", "status"],
             }
         )
@@ -79,11 +80,15 @@ class SchemaMigrationTest(unittest.TestCase):
         self.assertNotIn("is_primary", tables["user_cards"])
         self.assertNotIn("opened_at", tables["user_cards"])
         self.assertIn("nickname", tables["card_requests"])
+        self.assertIn("issue_region", tables["user_cards"])
+        self.assertIn("province_code", tables["users"])
+        self.assertIn("city_code", tables["users"])
 
     def test_migration_is_idempotent(self) -> None:
         tables = {
             "card_products": ["code", "display_name", "alias", "issuer_code"],
-            "user_cards": ["id", "user_id", "product_code", "nickname"],
+            "user_cards": ["id", "user_id", "product_code", "nickname", "issue_region"],
+            "users": ["id", "user_uid", "province_code", "city_code"],
             "card_requests": ["id", "user_id", "input_text", "nickname"],
             "wool_activities": [
                 "id",
@@ -103,13 +108,16 @@ class SchemaMigrationTest(unittest.TestCase):
     def test_adding_nickname_when_both_columns_exist(self) -> None:
         tables = {
             "card_products": ["code", "display_name", "alias"],
-            "user_cards": ["id", "user_id", "product_code", "nickname", "user_label"],
+            "user_cards": ["id", "user_id", "product_code", "nickname", "user_label", "issue_region"],
+            "users": ["id", "user_uid", "province_code", "city_code"],
             "card_requests": ["id", "user_id", "input_text", "nickname"],
         }
         connection = FakeConnection(tables)
         MySQLRepository(connection).ensure_schema()
 
-        self.assertEqual(["id", "user_id", "product_code", "nickname"], tables["user_cards"])
+        self.assertEqual(
+            ["id", "user_id", "product_code", "nickname", "issue_region"], tables["user_cards"]
+        )
 
 
 if __name__ == "__main__":

@@ -82,6 +82,45 @@ class ActivityRepository(ABC):
     def list_online_activities(self) -> list[Activity]:
         raise NotImplementedError
 
+    # -- 新 activity 表（索引 + 公共页的数据源，与旧的 wool_activities 并存） --
+
+    @abstractmethod
+    def count_activity_rows(self) -> int:
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_activity_rows(
+        self,
+        *,
+        keyword: str | None = None,
+        bank: str | None = None,
+        network: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """返回 (行, 总数)。行是 ``app/activity_row.py`` 契约里的形状。"""
+        raise NotImplementedError
+
+    @abstractmethod
+    def get_activity_row(self, activity_id: int) -> dict[str, Any] | None:
+        """只返回 status=1（在线）的行；下线与不存在对调用方一致。"""
+        raise NotImplementedError
+
+    @abstractmethod
+    def upsert_activity_row(self, row: dict[str, Any]) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def insert_activity_rejected(
+        self,
+        *,
+        payload: dict[str, Any],
+        errors: list[str],
+        source_id: str | None = None,
+        created_at: datetime | None = None,
+    ) -> None:
+        raise NotImplementedError
+
     @abstractmethod
     def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
         raise NotImplementedError

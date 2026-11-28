@@ -187,14 +187,49 @@ async function renderCardMatchHint(activity, currentAccount) {
   }
   panel.classList.remove("hidden");
 
-  // 能不能命中只看匹配接口的结论，不在前端另造一套发卡行/等级判断
-  const response = await fetchJson("/api/account/activity-matches");
-  if (!response.ok) {
+  // 能不能命中只看匹配接口的结论，不在前端另造一套发卡行/等级判断。
+  // 迁移期：新索引里的活动走新接口，旧表活动 / 索引未就绪时回退旧的卡交集匹配。
+  const indexed = await loadIndexedMatchResult(activity);
+  if (indexed.unavailable) {
     title.textContent = "暂时无法判断是否适配";
     copy.textContent = "匹配服务暂时不可用，可以先看完整规则自行确认。";
     return;
   }
-  const items = response.data.items || [];
+  if (indexed.result) {
+    const result = indexed.result;
+    if (!result.user_card_count) {
+      title.textContent = "你还没有录入自己的卡";
+      copy.textContent = "先去添加一张卡，后面判断这类活动是否适合你会更快。";
+      return;
+    }
+    if (result.matched && result.item) {
+      const matched = (result.item.matched_cards || [])
+        .map((card) => card.card_name || card.card_id)
+        .join("、");
+      const reasonLabels = {
+        region_missing: "未填所在地区",
+        issue_region_missing: "未填发卡地",
+      };
+      const reasons = (result.item.confidence_reasons || []).map((reason) => reasonLabels[reason] || reason);
+      const degraded = reasons.length
+        ? `注意：${reasons.join("、")}，匹配已放宽，可能包含需要补全资料后才能确认的活动。`
+        : "";
+      title.textContent = "你的卡命中了这条活动";
+      copy.textContent = `命中卡：${matched || "-"}。${degraded}规则与门槛已展开，建议报名前再核对一次官方页面。`;
+      return;
+    }
+    title.textContent = "你当前持有的卡不在适用范围";
+    copy.textContent = "这条活动按卡 / 地区 / 名额限制适用人群，你当前的条件都不满足。";
+    return;
+  }
+
+  const legacy = await fetchJson("/api/account/activity-matches");
+  if (!legacy.ok) {
+    title.textContent = "暂时无法判断是否适配";
+    copy.textContent = "匹配服务暂时不可用，可以先看完整规则自行确认。";
+    return;
+  }
+  const items = legacy.data.items || [];
   if (!items.length) {
     title.textContent = "你还没有录入自己的卡";
     copy.textContent = "先去添加一张卡，后面判断这类活动是否适合你会更快。";
@@ -214,6 +249,22 @@ async function renderCardMatchHint(activity, currentAccount) {
   copy.textContent = scope
     ? `这条活动只挂在这些卡上：${scope}。你持有的卡都不在其中。`
     : "这条活动按卡组织 / 卡种 / 等级限制适用人群，你持有的卡都不满足。";
+}
+
+/**
+ * 返回 { result }（新索引结果）、{ result: null }（该活动不在新索引里，需回退）
+ * 或 { unavailable: true }（接口真的坏了）。
+ */
+async function loadIndexedMatchResult(activity) {
+  const response = await fetchJson(`/api/activity-index/matches/${encodeURIComponent(activity.id)}`);
+  if (response.ok) {
+    const result = response.data || {};
+    return { result: result.in_index ? result : null, unavailable: false };
+  }
+  if (response.data?.error_code === "ACTIVITY_INDEX_NOT_READY") {
+    return { result: null, unavailable: false };
+  }
+  return { result: null, unavailable: true };
 }
 
 function persistAccountContext(account) {

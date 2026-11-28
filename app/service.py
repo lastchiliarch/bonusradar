@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 from typing import Any
 import uuid
@@ -17,6 +18,9 @@ from .account_support import (
     generate_verification_code,
     hash_verification_code,
 )
+from .activity_import import ImportResult, import_activity_rows as _import_activity_rows
+from .activity_public import to_public_activity
+from .activity_row import ActivityRowError
 from .email_validation import EmailValidationError, validate_email_address
 from .logging_config import get_logger, mask_email
 from .models import (
@@ -68,6 +72,7 @@ from .repository import (
     CatalogRepository,
     UserCardRepository,
 )
+from .regions import RegionCodeError, validate_issue_region, validate_user_region
 
 ACTIVITY_SUBMISSION_PERMISSIONS = {"submit_only", "direct_publish"}
 
@@ -199,6 +204,94 @@ class ActivityService:
             page_size=self._coerce_positive_int(payload.get("page_size"), "page_size", default=20, upper_bound=100),
         )
         return self.repository.list_activities(query)
+
+    # ------------------------------------------------------------------
+    # 新 activity 表：公共页数据源 + 导入
+    # ------------------------------------------------------------------
+
+    #: 公共页读哪张表：auto（默认）/ activity / legacy。
+    #: 两套 id 空间不同，只能整表选源，不能按 id 逐条回退。
+    PUBLIC_SOURCE_ENV = "ACTIVITY_PUBLIC_SOURCE"
+
+    def public_activity_source(self) -> str:
+        configured = (os.getenv(self.PUBLIC_SOURCE_ENV, "auto") or "auto").strip().lower()
+        if configured in {"activity", "legacy"}:
+            return configured
+        return "activity" if self.repository.count_activity_rows() else "legacy"
+
+    def import_activity_rows(self, rows, *, dry_run: bool = False) -> ImportResult:
+        """把线报行写进新 activity 表；不合格行落 activity_rejected（见 activity_import）。"""
+
+        result = _import_activity_rows(self.repository, rows, dry_run=dry_run)
+        self.logger.info(
+            "activity rows imported",
+            extra={
+                "event": "activity.import.completed",
+                "imported": result.imported,
+                "rejected": len(result.rejected),
+                "dry_run": result.dry_run,
+            },
+        )
+        return result
+
+    def find_public_activity_row(self, activity_id: int) -> dict | None:
+        return self.repository.get_activity_row(activity_id)
+
+    def serialize_activity_row(self, row: dict, *, audience: str) -> dict:
+        try:
+            return to_public_activity(row, audience=audience, issuer_names=self._issuer_names([row]))
+        except ActivityRowError as exc:
+            # 库里被手工改坏的行不能把详情页打成 500：与「不存在」返回同样的 404
+            self.logger.warning(
+                "activity row is malformed",
+                extra={"event": "activity.row.malformed", "activity_id": row.get("id"), "error": str(exc)},
+            )
+            raise ActivityNotFoundError(PUBLIC_ACTIVITY_NOT_FOUND_MESSAGE) from exc
+
+    def list_public_activity_rows(self, payload: dict) -> dict:
+        page = self._coerce_positive_int(payload.get("page"), "page", default=1)
+        page_size = self._coerce_positive_int(
+            payload.get("page_size"), "page_size", default=20, upper_bound=100
+        )
+        rows, total = self.repository.list_activity_rows(
+            keyword=payload.get("keyword"),
+            bank=payload.get("issuer_bank_code"),
+            network=payload.get("card_network_code"),
+            limit=page_size,
+            offset=(page - 1) * page_size,
+        )
+        names = self._issuer_names(rows)
+        items = []
+        for row in rows:
+            try:
+                items.append(to_public_activity(row, audience="public", issuer_names=names))
+            except ActivityRowError as exc:
+                # 坏行跳过而不是整页 500；详情页按同样的规则回 404
+                self.logger.warning(
+                    "activity row is malformed",
+                    extra={
+                        "event": "activity.row.malformed",
+                        "activity_id": row.get("id"),
+                        "error": str(exc),
+                    },
+                )
+        return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+    def _issuer_names(self, rows) -> dict[str, str]:
+        if self.catalog_repository is None:
+            return {}
+        codes = {
+            str(bank).lower()
+            for row in rows
+            for bank in (row.get("banks") or [])
+            if bank and str(bank).upper() != "ALL"
+        }
+        names: dict[str, str] = {}
+        for code in codes:
+            issuer = self.catalog_repository.get_issuer(code)
+            if issuer is not None:
+                names[code] = issuer.name
+        return names
 
     def review_activity(self, activity_id: int, payload: dict) -> Activity:
         activity = self.get_activity(activity_id)
@@ -690,6 +783,7 @@ class UserCardService:
                 user_id=user_id,
                 product_code=product_code,
                 nickname=self._nickname_text(payload.get("nickname")),
+                issue_region=self._issue_region(payload.get("issue_region")),
             )
         )
         return card
@@ -701,7 +795,7 @@ class UserCardService:
         return card
 
     def update_user_card(self, card_id: int, payload: dict) -> UserCard:
-        """只允许改昵称：卡模板、卡组织、等级一律来自目录，用户无权修改。"""
+        """只允许改昵称与发卡地：卡模板、卡组织、等级一律来自目录，用户无权修改。"""
 
         user_id = payload.get("user_id")
         if not user_id:
@@ -713,6 +807,12 @@ class UserCardService:
             UpdateUserCardCommand(
                 nickname=self._nickname_text(payload.get("nickname")) if "nickname" in payload else None,
                 clear_nickname="nickname" in payload and not str(payload.get("nickname") or "").strip(),
+                issue_region=(
+                    self._issue_region(payload.get("issue_region")) if "issue_region" in payload else None
+                ),
+                clear_issue_region=(
+                    "issue_region" in payload and not str(payload.get("issue_region") or "").strip()
+                ),
             ),
         )
         if updated is None:
@@ -977,6 +1077,17 @@ class UserCardService:
         if len(text) > 64:
             raise ValidationError("nickname must be at most 64 characters")
         return text or None
+
+    @staticmethod
+    def _issue_region(value: Any) -> str | None:
+        """发卡地用户选填：空 = 不限制，写错必须是 400，而不是静默丢弃。"""
+
+        try:
+            return validate_issue_region(value)
+        except RegionCodeError as exc:
+            raise ValidationError(f"issue_region: {exc}") from None
+
+
 class AccountService:
     email_bind_scene = "bind_email"
 
@@ -1103,6 +1214,26 @@ class AccountService:
             },
         )
         return updated
+
+    def update_region(
+        self,
+        user_uid: str,
+        province_code: str | None,
+        city_code: str | None,
+    ) -> Account:
+        """维护用户所在省市（整体替换）。两项都不填 = 清空，回到「放宽地区 + degraded」。"""
+
+        self._must_get_by_uid(user_uid)
+        try:
+            province, city = validate_user_region(province_code, city_code)
+        except RegionCodeError as exc:
+            raise ValidationError(f"region: {exc}") from None
+        if province is None and city is None:
+            return self.repository.update_account(user_uid, UpdateAccountCommand(clear_region=True))
+        return self.repository.update_account(
+            user_uid,
+            UpdateAccountCommand(province_code=province, city_code=city, clear_city=city is None),
+        )
 
     @staticmethod
     def _coerce_optional_amount(raw_value, field_name: str) -> float | None:

@@ -50,6 +50,14 @@ class ActivityRowContractTest(unittest.TestCase):
         row = dict(BASE, start_time=10, end_time=5)
         self.assertTrue(any("end_time" in e for e in validate_activity_row(row)))
 
+    def test_unknown_region_code_is_rejected(self):
+        """地区码写错必须是错误，不能变成一条永远匹配不中的活动。"""
+        row = dict(BASE, regions=["驻马店地区"], issue_regions=["99"], merchant_regions=["SZ"])
+        errors = validate_activity_row(row)
+        self.assertTrue(any(e.startswith("regions") for e in errors))
+        self.assertTrue(any(e.startswith("issue_regions") for e in errors))
+        self.assertTrue(any(e.startswith("merchant_regions") for e in errors))
+
     def test_unknown_enum_is_rejected(self):
         """枚举拼错必须报错，不能静默降级——否则会产出一条永久匹配不到的活动。"""
         row = dict(BASE, audience="vip", quota_status="exhausted")
@@ -63,22 +71,22 @@ class ActivityRowContractTest(unittest.TestCase):
         row = coerce_activity_row(
             dict(
                 BASE,
-                regions=json.dumps(["HA", "ZZ"]),
+                regions=json.dumps(["41", "4101"]),
                 banks=json.dumps(["CCB"]),
                 raw_json=json.dumps({"description": "x"}),
             )
         )
-        self.assertEqual(row["regions"], ["HA", "ZZ"])
+        self.assertEqual(row["regions"], ["41", "4101"])
         self.assertEqual(row["banks"], ["CCB"])
         self.assertEqual(row["raw_json"], {"description": "x"})
 
     def test_three_region_fields_are_independent(self):
         row = coerce_activity_row(
-            dict(BASE, issue_regions=["HA"], regions=["HB"], merchant_regions=["WH", "HG"])
+            dict(BASE, issue_regions=["41"], regions=["42", "4201"], merchant_regions=["4201", "4211"])
         )
-        self.assertEqual(row["issue_regions"], ["HA"])
-        self.assertEqual(row["regions"], ["HB"])
-        self.assertEqual(row["merchant_regions"], ["WH", "HG"])
+        self.assertEqual(row["issue_regions"], ["41"])
+        self.assertEqual(row["regions"], ["42", "4201"])
+        self.assertEqual(row["merchant_regions"], ["4201", "4211"])
 
     def test_monthly_value_is_derived(self):
         row = coerce_activity_row(

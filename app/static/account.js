@@ -19,6 +19,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 async function initializeAccountPage() {
   bindAccountEvents();
+  await loadRegionCatalog().catch(() => null);
   void hydrateAccountIdentity();
 }
 
@@ -27,6 +28,11 @@ function bindAccountEvents() {
   document.getElementById("request-email-change-form").addEventListener("submit", handleRequestEmailChange);
   document.getElementById("confirm-email-change-form").addEventListener("submit", handleConfirmEmailChange);
   document.getElementById("push-preference-form").addEventListener("submit", handleUpdatePushPreference);
+  document.getElementById("account-region-form").addEventListener("submit", handleUpdateRegion);
+  bindRegionPair(
+    document.getElementById("account-region-province"),
+    document.getElementById("account-region-city")
+  );
   document.getElementById("index-match-filter-form").addEventListener("submit", (event) => {
     event.preventDefault();
     indexMatchState.keyword = document.getElementById("index-match-keyword").value.trim();
@@ -51,7 +57,6 @@ async function loadProfileForCurrentSession() {
   persistAccountContext(response.data);
   renderAccountProfile(response.data);
   await loadMyCards();
-  await loadMatchedActivities();
   await loadIndexMatches({ reset: true });
   setMessage("account-profile-message", `已登录：${response.data.username || response.data.user_uid}`);
 }
@@ -95,6 +100,30 @@ async function handleConfirmEmailChange(event) {
   setMessage("confirm-email-change-message", "邮箱绑定成功");
 }
 
+async function handleUpdateRegion(event) {
+  event.preventDefault();
+  const userId = currentUserId();
+  if (!userId) return setMessage("account-region-message", "请先加载账户资料", true);
+  const provinceCode = document.getElementById("account-region-province").value;
+  const cityCode = document.getElementById("account-region-city").value;
+  const response = await fetchJson("/api/account/region", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      user_id: userId,
+      province_code: provinceCode || null,
+      city_code: cityCode || null,
+    }),
+  });
+  if (!response.ok) return setMessage("account-region-message", response.error || "保存地区失败", true);
+  accountState.profile = response.data;
+  persistAccountContext(response.data);
+  renderAccountProfile(response.data);
+  const label = [response.data.province_code, response.data.city_code].filter(Boolean).join(" / ");
+  setMessage("account-region-message", label ? `已保存：${label}` : "已清空地区，匹配会放宽并标注");
+  await loadIndexMatches({ reset: true });
+}
+
 async function handleUpdatePushPreference(event) {
   event.preventDefault();
   const userId = currentUserId();
@@ -126,6 +155,11 @@ function renderAccountProfile(account) {
   document.getElementById("push-min-value-amount-input").value =
     account.push_min_value_amount == null ? "" : String(account.push_min_value_amount);
 
+  const regionProvince = document.getElementById("account-region-province");
+  const regionCity = document.getElementById("account-region-city");
+  fillRegionProvinceSelect(regionProvince, account.province_code || "");
+  fillRegionCitySelect(regionCity, account.province_code || "", account.city_code || "");
+
   const badge = document.getElementById("account-status-badge");
   const activeCard = document.getElementById("account-active-card");
   const addCardLink = document.getElementById("account-add-card-link");
@@ -155,7 +189,9 @@ async function handleLogout() {
   document.getElementById("account-active-card").classList.add("hidden");
   renderCardList([]);
   renderActivitySummary([]);
-  renderMatchedActivities([]);
+  indexMatchState.items = [];
+  indexMatchState.cursor = null;
+  renderIndexMatches();
   setMessage("account-profile-message", "已退出登录");
 }
 
@@ -172,16 +208,6 @@ async function loadMyCards() {
   accountState.cards = cards;
   renderCardList(cards);
   renderActivitySummary(cards);
-}
-
-async function loadMatchedActivities() {
-  const url = "/api/account/activity-matches";
-  const response = await fetchJson(url);
-  if (!response.ok) {
-    renderMatchedActivities([]);
-    return;
-  }
-  renderMatchedActivities(response.data.items || []);
 }
 
 async function loadIndexMatches({ reset }) {
@@ -218,7 +244,9 @@ async function loadIndexMatches({ reset }) {
     ? `共 ${total} 个活动，已展示 ${indexMatchState.items.length} 个（索引构建于 ${formatBeijingDateTime(
         new Date((response.data.index_built_at || 0) * 1000).toISOString()
       )}）`
-    : "当前没有匹配到的活动";
+    : accountState.cards.length
+      ? "当前没有匹配到的活动"
+      : "还没有录入卡片，先添加一张卡再回来看匹配结果";
   moreButton.classList.toggle("hidden", !indexMatchState.cursor);
   renderIndexMatches();
 }
@@ -245,9 +273,16 @@ function renderIndexMatches() {
       const warnings = (item.warnings || [])
         .map((warning) => `<span class="badge badge-pending">${escapeHtml(warning)}</span>`)
         .join(" ");
+      const reasonLabels = {
+        region_missing: "未填所在地区",
+        issue_region_missing: "未填发卡地",
+      };
+      const reasons = (item.confidence_reasons || []).map((reason) => reasonLabels[reason] || reason);
       const degraded =
         item.confidence === "degraded"
-          ? '<span class="badge badge-pending">未填发卡地，可能包含非本行活动</span>'
+          ? `<span class="badge badge-pending">${escapeHtml(
+              (reasons.join("，") || "资料不全") + "，已放宽匹配"
+            )}</span>`
           : "";
       return `
         <article class="activity-card">
@@ -268,6 +303,9 @@ function renderIndexMatches() {
           <div class="activity-card-meta">${tiers}</div>
           <div class="activity-card-meta">${degraded}${warnings}</div>
           ${item.detail ? `<p class="muted">${escapeHtml(item.detail)}</p>` : ""}
+          <div class="activity-card-actions top-gap">
+            <a class="primary-button" href="/activities/${encodeURIComponent(item.activity_id)}">查看活动详情</a>
+          </div>
         </article>
       `;
     })
@@ -312,6 +350,22 @@ function renderCardList(cards) {
     </article>
   `).join("");
   bindCardActionEvents();
+  fillCardRegionSelects(cards);
+}
+
+/** 卡编辑器的省/市下拉要按这张卡已有的 issue_region 预填。 */
+function fillCardRegionSelects(cards) {
+  cards.forEach((card) => {
+    const provinceSelect = document.querySelector(`[data-region-province="${card.id}"]`);
+    const citySelect = document.querySelector(`[data-region-city="${card.id}"]`);
+    if (!provinceSelect || !citySelect) return;
+    const code = card.issue_region || "";
+    const province = regionProvinceOf(code) || (code.length === 2 ? code : "");
+    const city = code.length === 4 ? code : "";
+    fillRegionProvinceSelect(provinceSelect, province);
+    fillRegionCitySelect(citySelect, province, city);
+    bindRegionPair(provinceSelect, citySelect);
+  });
 }
 
 function renderActivitySummary(cards) {
@@ -321,52 +375,6 @@ function renderActivitySummary(cards) {
     return;
   }
   copy.textContent = `你已经录入了 ${cards.length} 张卡，可以直接去公开活动列表继续筛活动，也可以从下面某张卡开始看更相关的活动。`;
-}
-
-function renderMatchedActivities(matches) {
-  const emptyState = document.getElementById("account-match-empty");
-  const listRoot = document.getElementById("account-match-list");
-  if (!matches.length) {
-    emptyState.classList.remove("hidden");
-    listRoot.innerHTML = "";
-    return;
-  }
-  emptyState.classList.add("hidden");
-  listRoot.innerHTML = matches.map((match) => {
-    const activity = match.activity || {};
-    const matchedCards = (match.matched_cards || [])
-      .map((card) => escapeHtml(cardPublicLabel(card)))
-      .join(" / ");
-    return `
-      <article class="activity-card">
-        <div class="activity-card-header">
-          <div>
-            <div class="activity-card-title-row">
-              <h4>${escapeHtml(activity.title || "匹配活动")}</h4>
-              ${renderEstimatedValueBadge(activity.estimated_value_amount)}
-            </div>
-            <p class="muted">${escapeHtml(activity.summary || activity.reward_detail || activity.event_type_label || "-")}</p>
-          </div>
-          <span class="badge badge-online">已命中</span>
-        </div>
-        <div class="activity-card-meta">
-          <span>${escapeHtml(activity.issuer_bank_name || activity.issuer_bank_code || "-")}</span>
-          <span>命中卡片：${escapeHtml(matchedCards || "-")}</span>
-        </div>
-        <div class="activity-card-actions top-gap">
-          <a class="primary-button" href="/activities/${encodeURIComponent(activity.id)}">查看活动详情</a>
-          <a class="ghost-button" href="${buildActivityManageLink(activity)}">去公开列表继续筛</a>
-        </div>
-      </article>
-    `;
-  }).join("");
-}
-
-function renderEstimatedValueBadge(amount) {
-  if (amount === null || amount === undefined || amount === "") {
-    return "";
-  }
-  return `<span class="value-badge">${escapeHtml(formatEstimatedValue(amount))}</span>`;
 }
 
 function buildActivityManageLink(card) {
@@ -393,7 +401,18 @@ function renderCardEditor(card) {
         <span>昵称（只有你自己看得到）</span>
         <input name="nickname" maxlength="40" value="${escapeHtml(card.nickname || "")}" placeholder="${escapeHtml(placeholder)}" />
       </label>
-      <p class="muted full-width">卡产品、发卡行、卡组织、卡等级都来自我们的卡目录，不在这里修改。换卡请先删除再重新添加。</p>
+      <label>
+        <span>发卡地 · 省（选填）</span>
+        <select name="issue_region_province" data-region-province="${card.id}"></select>
+      </label>
+      <label>
+        <span>发卡地 · 市（选填）</span>
+        <select name="issue_region_city" data-region-city="${card.id}"></select>
+      </label>
+      <p class="muted full-width">
+        卡产品、发卡行、卡组织、卡等级都来自我们的卡目录，不在这里修改。换卡请先删除再重新添加。
+        发卡地决定「分行专属活动」是否命中；不填时不限制发卡地，结果会标注为置信度降级。
+      </p>
       <div class="full-width form-actions">
         <button class="primary-button" type="submit">保存修改</button>
         <button class="ghost-button account-card-cancel-btn" type="button" data-card-id="${card.id}">取消</button>
@@ -432,11 +451,13 @@ async function handleUpdateCard(event) {
   const cardId = Number(form.dataset.cardId);
   const userId = currentUserId();
   if (!userId) return setMessage(`account-card-message-${cardId}`, "请先加载账户资料", true);
-  const nickname = (new FormData(form).get("nickname") || "").trim();
+  const data = new FormData(form);
+  const nickname = (data.get("nickname") || "").trim();
+  const issueRegion = (data.get("issue_region_city") || data.get("issue_region_province") || "").trim();
   const response = await fetchJson(`/api/user/cards/${cardId}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId, nickname }),
+    body: JSON.stringify({ user_id: userId, nickname, issue_region: issueRegion }),
   });
   if (!response.ok) return setMessage(`account-card-message-${cardId}`, response.error || "保存卡片失败", true);
   accountState.editingCardId = null;
@@ -464,7 +485,7 @@ async function handleDeleteCard(cardId) {
 
 async function refreshAccountCardsAndMatches() {
   await loadMyCards();
-  await loadMatchedActivities();
+  await loadIndexMatches({ reset: true });
 }
 
 function badgeClassForStatus(statusLabel) {

@@ -56,6 +56,70 @@ function fillSelect(elementId, options, placeholder, defaultValue = "", includeC
   });
 }
 
+const regionCatalogState = { value: null, promise: null };
+
+/** 省市码表（GB/T 2260 省 2 位 / 市 4 位）。接口只读，缓存一次即可。 */
+async function loadRegionCatalog(force = false) {
+  if (!force && regionCatalogState.value) return regionCatalogState.value;
+  if (!force && regionCatalogState.promise) return regionCatalogState.promise;
+  regionCatalogState.promise = fetchJson("/api/meta/regions")
+    .then((response) => {
+      if (!response.ok) throw new Error(response.error || "加载地区码表失败");
+      regionCatalogState.value = response.data;
+      regionCatalogState.promise = null;
+      return response.data;
+    })
+    .catch((error) => {
+      regionCatalogState.promise = null;
+      throw error;
+    });
+  return regionCatalogState.promise;
+}
+
+/** 省级码 -> 省名；市级码没有省级归属时返回空串。 */
+function regionProvinceOf(code) {
+  const catalog = regionCatalogState.value;
+  if (!code || !catalog) return "";
+  if (catalog.cities?.[code]) return code;
+  for (const [province, cities] of Object.entries(catalog.cities || {})) {
+    if (cities.some((city) => city.code === code)) return province;
+  }
+  return "";
+}
+
+/** 填充省级下拉（DOM 元素版本，卡编辑器是动态插入的，不能按 id 找）。 */
+function fillRegionProvinceSelect(select, provinceCode = "") {
+  if (!select) return;
+  const provinces = regionCatalogState.value?.provinces || [];
+  select.innerHTML =
+    '<option value="">不限 / 未填</option>' +
+    provinces.map((item) => `<option value="${item.code}">${escapeHtml(item.label)}</option>`).join("");
+  select.value = provinceCode || "";
+}
+
+/** 按当前省填充市级下拉，并恢复选中项。 */
+function fillRegionCitySelect(select, provinceCode = "", cityCode = "") {
+  if (!select) return;
+  const cities = regionCatalogState.value?.cities?.[provinceCode] || [];
+  select.innerHTML =
+    '<option value="">不限 / 未填</option>' +
+    cities.map((item) => `<option value="${item.code}">${escapeHtml(item.label)}</option>`).join("");
+  select.value = cityCode || "";
+}
+
+/** 省变化时重置城市列表，避免「江苏省 + 郑州市」这种组合被提交。 */
+function bindRegionPair(provinceSelect, citySelect) {
+  if (!provinceSelect || !citySelect) return;
+  provinceSelect.addEventListener("change", () => {
+    fillRegionCitySelect(citySelect, provinceSelect.value, "");
+  });
+}
+
+/** 提交值：优先市，其次省，都没有 = 清空（未填）。 */
+function regionValueOf(provinceSelect, citySelect) {
+  return (citySelect?.value || provinceSelect?.value || "").trim();
+}
+
 async function loadUserCardMetadata(force = false) {
   if (!force && userCardMetadataState.value) return userCardMetadataState.value;
   if (!force && userCardMetadataState.promise) return userCardMetadataState.promise;

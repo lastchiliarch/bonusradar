@@ -162,6 +162,76 @@ COMMIT;
 图片两种写法：`image_url` 直接放外链；或者把文件放进 `storage/` 并在 `file_assets` 里建一条记录，
 再把 `image_asset_id` 填到活动上（这种情况下 `image_url` 可以留空，接口会返回签名预览链接）。
 
+## 3.1 发活动（新 `activity` 表：推荐）
+
+新表是索引和公共活动页的数据源，写入只走 CLI（先校验，不合格行落 `activity_rejected`）：
+
+```bash
+# 1) 准备行（JSON 数组或 JSONL 都行）
+cat > /tmp/rows.json <<'JSON'
+[
+  {
+    "id": 9001,
+    "title": "工行信用卡支付宝满20000随机减30-128",
+    "group_id": "icbc-ali-2026q4",
+    "banks": ["ICBC"],
+    "networks": ["UNIONPAY"],
+    "card_types": ["CREDIT"],
+    "product_ids": ["icbc_platinum"],
+    "countries": ["CN"],
+    "regions": ["ALL"],
+    "issue_regions": ["ALL"],
+    "merchant_regions": ["ALL"],
+    "frequency": "monthly",
+    "max_times": 1,
+    "threshold_amount": 20000,
+    "discount_amount": 79,
+    "audience": "all",
+    "quota_status": "fresh",
+    "start_time": 1798732800,
+    "end_time": 1799942400,
+    "raw_json": {"summary": "支付宝收款满 2 万随机减", "description": "细则见群公告"}
+  }
+]
+JSON
+
+# 2) 先干跑看错误，不落库
+python -m app.main import-activities --file /tmp/rows.json --dry-run
+
+# 3) 真写（MySQL 走 DATABASE_BACKEND=mysql）
+python -m app.main import-activities --file /tmp/rows.json
+```
+
+硬规则（接口不会兜底，写错直接 400 并落 `activity_rejected`）：
+
+* 集合字段用 `["ALL"]` 表示不限，**不允许空数组**；
+* 地区用 GB/T 2260：省 2 位（`41`）、市 4 位（`4101`），未知码会被拒；
+* `audience` / `quota_status` / `frequency` / `reward_form` 枚举拼错会报错，不静默降级；
+* `monthly_value` 不填时按 `discount_amount × max_times × 周期系数` 派生。
+
+排查「活动填了却没上线」：
+
+```sql
+SELECT id, source_id, errors, created_at
+FROM activity_rejected ORDER BY id DESC LIMIT 20;
+```
+
+可见性窗口：写库只改 MySQL，索引按 `ACTIVITY_RELOAD_INTERVAL_SECONDS`（默认 30s）轮询追平；
+公共页同理。要立刻看到，单 worker 重启进程即可。
+
+公共页数据源开关（`ACTIVITY_PUBLIC_SOURCE`）：
+
+| 值 | 行为 |
+|---|---|
+| `auto`（默认） | 新表有数据就读新表，否则回退旧 `wool_activities` |
+| `activity` | 强制读新表 |
+| `legacy` | 强制读旧表（新表出问题时的回滚开关） |
+
+两套 id 空间不同，只按整表切换、不按 id 混读。切到新表后，旧表的详情链接会 404 属于预期。
+
+注意「可见」和「可匹配」是两个开关：公共页看 `ACTIVITY_PUBLIC_SOURCE`；用户匹配还需要
+`ACTIVITY_INDEX_ENABLED=1`（否则索引不轮询，`/api/activity-index/matches` 一直 503，前端停留在旧匹配兜底）。
+
 ## 4. 先审核再上线（用户投稿 / 需要二次核验的活动）
 
 两步，分别是一个事务：

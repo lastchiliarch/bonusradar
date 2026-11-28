@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS `user_cards` (
   `user_id` VARCHAR(64) NOT NULL,
   `product_code` VARCHAR(64) NOT NULL,
   `nickname` VARCHAR(64) DEFAULT NULL,
+  `issue_region` VARCHAR(12) DEFAULT NULL,
   `created_at` DATETIME(3) NOT NULL,
   `updated_at` DATETIME(3) NOT NULL,
   `deleted_at` DATETIME(3) DEFAULT NULL,
@@ -187,6 +188,8 @@ CREATE TABLE IF NOT EXISTS `users` (
   `push_email_enabled` TINYINT NOT NULL DEFAULT 0,
   `push_min_value_amount` DECIMAL(12,2) DEFAULT NULL,
   `activity_submission_permission` VARCHAR(32) NOT NULL DEFAULT 'submit_only',
+  `province_code` VARCHAR(12) DEFAULT NULL,
+  `city_code` VARCHAR(12) DEFAULT NULL,
   `pending_email` VARCHAR(255) DEFAULT NULL,
   `pending_email_verified` TINYINT NOT NULL DEFAULT 0,
   `closed_at` DATETIME(3) DEFAULT NULL,
@@ -353,9 +356,24 @@ MYSQL_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
         "ALTER TABLE `card_products` ADD COLUMN `alias` VARCHAR(64) DEFAULT NULL AFTER `display_name`",
     ),
     (
+        "users",
+        "province_code",
+        "ALTER TABLE `users` ADD COLUMN `province_code` VARCHAR(12) DEFAULT NULL",
+    ),
+    (
+        "users",
+        "city_code",
+        "ALTER TABLE `users` ADD COLUMN `city_code` VARCHAR(12) DEFAULT NULL AFTER `province_code`",
+    ),
+    (
         "user_cards",
         "nickname",
         "ALTER TABLE `user_cards` ADD COLUMN `nickname` VARCHAR(64) DEFAULT NULL AFTER `product_code`",
+    ),
+    (
+        "user_cards",
+        "issue_region",
+        "ALTER TABLE `user_cards` ADD COLUMN `issue_region` VARCHAR(12) DEFAULT NULL AFTER `nickname`",
     ),
     (
         "card_requests",

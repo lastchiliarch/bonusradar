@@ -35,6 +35,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     seed_parser = subparsers.add_parser("seed-catalog")
     seed_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
 
+    import_parser = subparsers.add_parser(
+        "import-activities",
+        help="把线报 JSON/JSONL 写进新 activity 表（不合格行落 activity_rejected）",
+    )
+    import_parser.add_argument("--file", required=True)
+    import_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
+    import_parser.add_argument("--dry-run", action="store_true", help="只校验不落库")
+
     push_parser = subparsers.add_parser(
         "dispatch-pushes", help="给命中新活动的持卡人发推送邮件（幂等，可挂 cron）"
     )
@@ -88,6 +96,18 @@ def main() -> None:
     if args.command == "seed-catalog":
         counts = seed_card_catalog(repository)
         print(f"seeded {counts['issuers']} issuers and {counts['card_products']} card products")
+        return
+
+    if args.command == "import-activities":
+        from .activity_import import load_rows_from_file
+
+        rows = load_rows_from_file(args.file)
+        result = build_services(repository)["service"].import_activity_rows(
+            rows, dry_run=bool(getattr(args, "dry_run", False))
+        )
+        print(f"imported={result.imported} rejected={len(result.rejected)} dry_run={result.dry_run}")
+        for item in result.rejected[:10]:
+            print(f"- id={item.payload.get('id')!r}: {'; '.join(item.errors)}")
         return
 
     if args.command in {"dispatch-pushes", "dispatch-claims"}:

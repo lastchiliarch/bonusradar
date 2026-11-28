@@ -6,6 +6,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     .getElementById("self-card-request-form")
     .addEventListener("submit", handleCardRequest);
 
+  await loadRegionCatalog().catch(() => null);
+  fillRegionProvinceSelect(document.getElementById("self-card-issue-province"), "");
+  fillRegionCitySelect(document.getElementById("self-card-issue-city"), "", "");
+  bindRegionPair(
+    document.getElementById("self-card-issue-province"),
+    document.getElementById("self-card-issue-city")
+  );
+
   await loadCatalog();
   await loadCurrentUser();
 });
@@ -68,6 +76,8 @@ function readCardPayload(form) {
   const payload = { product_code: (data.get("product_code") || "").trim() };
   const nickname = (data.get("nickname") || "").trim();
   if (nickname) payload.nickname = nickname;
+  const issueRegion = (data.get("issue_region_city") || data.get("issue_region_province") || "").trim();
+  if (issueRegion) payload.issue_region = issueRegion;
   return payload;
 }
 

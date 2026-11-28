@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime
+import json
 import os
 import threading
 from typing import Any
@@ -75,8 +76,61 @@ ACTIVITY_INSERT_COLUMNS = """
   created_at, updated_at
 """
 
+#: 新 activity 表的列（写入 / 读取共用，顺序即 INSERT 顺序）
+ACTIVITY_ROW_COLUMNS: tuple[str, ...] = (
+    "id",
+    "group_id",
+    "title",
+    "status",
+    "merchants",
+    "countries",
+    "regions",
+    "issue_regions",
+    "merchant_regions",
+    "banks",
+    "networks",
+    "card_types",
+    "product_ids",
+    "min_level_weight",
+    "threshold_amount",
+    "discount_amount",
+    "discount_max",
+    "monthly_value",
+    "reward_form",
+    "frequency",
+    "max_times",
+    "audience",
+    "quota_status",
+    "quota_checked_at",
+    "start_time",
+    "end_time",
+    "raw_json",
+    "created_at",
+    "updated_at",
+)
+
+#: 这些列在库里是 JSON 类型，需要先 json.dumps
+ACTIVITY_ROW_JSON_COLUMNS = frozenset(
+    {
+        "merchants",
+        "countries",
+        "regions",
+        "issue_regions",
+        "merchant_regions",
+        "banks",
+        "networks",
+        "card_types",
+        "product_ids",
+        "raw_json",
+    }
+)
+
+#: 这些列在契约里是 list[str]，库里是单值 VARCHAR
+ACTIVITY_ROW_SCALAR_COLUMNS = frozenset({"audience", "quota_status"})
+
+
 USER_CARD_SELECT = """
-  SELECT uc.id, uc.user_id, uc.product_code, uc.nickname,
+  SELECT uc.id, uc.user_id, uc.product_code, uc.nickname, uc.issue_region,
          uc.created_at, uc.updated_at, uc.deleted_at,
          cp.display_name AS product_name, cp.alias AS product_alias,
          cp.issuer_code, cp.network_code, cp.level_code, cp.type_code,
@@ -381,6 +435,97 @@ class MySQLRepository(
 
     def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
         self._replace_activity_cards(activity_id, card_codes)
+
+    # ------------------------------------------------------------------
+    # 新 activity 表
+    # ------------------------------------------------------------------
+
+    def count_activity_rows(self) -> int:
+        row = self._fetch_one("SELECT COUNT(*) AS total FROM activity") or {"total": 0}
+        return int(row["total"])
+
+    def list_activity_rows(
+        self,
+        *,
+        keyword: str | None = None,
+        bank: str | None = None,
+        network: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        where = ["status = 1"]
+        values: list[Any] = []
+        if keyword:
+            where.append("(title LIKE %s OR JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.description')) LIKE %s)")
+            like = f"%{keyword.strip()}%"
+            values.extend([like, like])
+        if bank:
+            where.append("JSON_CONTAINS(banks, JSON_QUOTE(%s))")
+            values.append(bank.strip().upper())
+        if network:
+            where.append("JSON_CONTAINS(networks, JSON_QUOTE(%s))")
+            values.append(network.strip().upper())
+        where_sql = " AND ".join(where)
+        total_row = self._fetch_one(f"SELECT COUNT(*) AS total FROM activity WHERE {where_sql}", values)
+        rows = self._fetch_all(
+            f"""
+            SELECT * FROM activity
+            WHERE {where_sql}
+            ORDER BY end_time ASC, id DESC
+            LIMIT %s OFFSET %s
+            """,
+            [*values, max(1, int(limit)), max(0, int(offset))],
+        )
+        return rows, int(total_row["total"]) if total_row else 0
+
+    def get_activity_row(self, activity_id: int) -> dict[str, Any] | None:
+        return self._fetch_one("SELECT * FROM activity WHERE id = %s AND status = 1", (activity_id,))
+
+    def upsert_activity_row(self, row: dict[str, Any]) -> None:
+        now = utc_now()
+        payload: dict[str, Any] = {**row, "created_at": row.get("created_at") or now, "updated_at": now}
+        values: list[Any] = []
+        for column in ACTIVITY_ROW_COLUMNS:
+            value = payload.get(column)
+            if column in ACTIVITY_ROW_JSON_COLUMNS:
+                value = json.dumps(value if value is not None else {}, ensure_ascii=False)
+            elif column in ACTIVITY_ROW_SCALAR_COLUMNS:
+                value = value[0] if isinstance(value, (list, tuple)) and value else (value or "ALL")
+            values.append(value)
+        placeholders = ", ".join(["%s"] * len(ACTIVITY_ROW_COLUMNS))
+        updates = ", ".join(
+            f"`{column}` = VALUES(`{column}`)"
+            for column in ACTIVITY_ROW_COLUMNS
+            if column not in {"id", "created_at"}
+        )
+        self._execute(
+            f"INSERT INTO activity ({', '.join(f'`{column}`' for column in ACTIVITY_ROW_COLUMNS)}) "
+            f"VALUES ({placeholders}) ON DUPLICATE KEY UPDATE {updates}",
+            values,
+        )
+        self._commit()
+
+    def insert_activity_rejected(
+        self,
+        *,
+        payload: dict[str, Any],
+        errors: list[str],
+        source_id: str | None = None,
+        created_at: datetime | None = None,
+    ) -> None:
+        self._execute(
+            """
+            INSERT INTO activity_rejected (source_id, payload, errors, created_at)
+            VALUES (%s, %s, %s, %s)
+            """,
+            (
+                source_id,
+                json.dumps(payload, ensure_ascii=False, default=str),
+                json.dumps(list(errors), ensure_ascii=False),
+                created_at or utc_now(),
+            ),
+        )
+        self._commit()
         self._commit()
 
     def list_activity_cards(self, activity_id: int) -> list[str]:
@@ -713,13 +858,14 @@ class MySQLRepository(
         card_id = self._execute(
             """
             INSERT INTO user_cards
-              (user_id, product_code, nickname, created_at, updated_at, deleted_at)
-            VALUES (%s, %s, %s, %s, %s, NULL)
+              (user_id, product_code, nickname, issue_region, created_at, updated_at, deleted_at)
+            VALUES (%s, %s, %s, %s, %s, %s, NULL)
             """,
             (
                 command.user_id,
                 command.product_code,
                 command.nickname,
+                command.issue_region,
                 now,
                 now,
             ),
@@ -751,10 +897,12 @@ class MySQLRepository(
         payload = {
             key: value
             for key, value in asdict(command).items()
-            if value is not None and key != "clear_nickname"
+            if value is not None and key not in {"clear_nickname", "clear_issue_region"}
         }
         if command.clear_nickname:
             payload["nickname"] = None
+        if command.clear_issue_region:
+            payload["issue_region"] = None
         if payload:
             payload["updated_at"] = utc_now()
             assignments = ", ".join(f"{column} = %s" for column in payload)
@@ -893,12 +1041,17 @@ class MySQLRepository(
         payload = {
             key: value
             for key, value in asdict(command).items()
-            if value is not None and key not in {"clear_pending_email", "clear_closed_at"}
+            if value is not None and key not in {"clear_pending_email", "clear_closed_at", "clear_region", "clear_city"}
         }
         if command.clear_pending_email:
             payload["pending_email"] = None
         if command.clear_closed_at:
             payload["closed_at"] = None
+        if command.clear_region:
+            payload["province_code"] = None
+            payload["city_code"] = None
+        elif command.clear_city:
+            payload["city_code"] = None
         payload["updated_at"] = utc_now()
         assignments = ", ".join(f"{column} = %s" for column in payload)
         self._execute(f"UPDATE users SET {assignments} WHERE user_uid = %s", [*payload.values(), user_uid])
@@ -1176,6 +1329,7 @@ class MySQLRepository(
             network_code=row.get("network_code"),
             level_code=row.get("level_code"),
             type_code=row.get("type_code"),
+            issue_region=row.get("issue_region"),
         )
 
     def _to_account(self, row: dict[str, Any]) -> Account:
@@ -1198,6 +1352,8 @@ class MySQLRepository(
             deleted_at=parse_datetime(row["deleted_at"]),
             created_at=parse_datetime(row["created_at"]),
             updated_at=parse_datetime(row["updated_at"]),
+            province_code=row.get("province_code"),
+            city_code=row.get("city_code"),
         )
 
     def _to_email_log(self, row: dict[str, Any]) -> EmailSendLog:

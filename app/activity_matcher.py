@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
 from .activity_row import ALL, ActivityRowError, coerce_activity_row, split_valid_rows
+from .regions import province_of
 
 #: 单卡召回的硬上限。命中数触顶说明索引规模已超出内存粗排的适用范围。
 SEARCH_LIMIT = 500
@@ -67,12 +68,15 @@ logger = logging.getLogger(__name__)
 class UserCard:
     """用户持有的一张卡。
 
-    ``regions`` 同时包含省级与市级编码（如 ``("HA", "ZZ")``），**第一位必须是省**；
-    卡侧与活动侧可能各写一级，靠候选集求交解决，不做层级推导。
+    ``regions`` 同时包含省级与市级编码（GB/T 2260，如 ``("41", "4101")``），
+    **第一位必须是省**；卡侧与活动侧可能各写一级，靠候选集求交解决，不做层级推导。
 
     ``issue_region`` 是这张卡的发卡地（省或市），**用户选填**。未填时视为 ``ALL``
     （不限制发卡地，全部命中），但结果会带 ``degraded`` 置信度，前端可据此提示
     「补发卡分行可提高准确度」。
+
+    ``regions`` 为空表示用户没填所在地区：**不加地区约束（放行全部地区）**，
+    同样标 ``degraded``。放行是产品决策——漏报比误报更难被用户发现。
     """
 
     card_id: str
@@ -96,13 +100,30 @@ class UserCard:
         if not self.issue_region:
             return ()
         primary = self.issue_region.upper()
-        province = (self.regions[0] if self.regions else "").upper()
-        values = {v for v in (primary, province) if v}
+        # 发卡地写的是市级时，所属省也要进候选集：活动写省、卡写市必须能命中
+        issued_province = province_of(primary) or ""
+        user_province = (self.regions[0] if self.regions else "").upper()
+        values = {v for v in (primary, issued_province, user_province) if v}
         return tuple(sorted(values))
 
     @property
     def issue_guessed(self) -> bool:
         return not self.issue_region
+
+    @property
+    def region_guessed(self) -> bool:
+        """用户没填所在地区：匹配时放行，但结果必须标 degraded。"""
+
+        return not any(self.regions)
+
+    @property
+    def confidence_reasons(self) -> tuple[str, ...]:
+        reasons: list[str] = []
+        if self.issue_guessed:
+            reasons.append("issue_region_missing")
+        if self.region_guessed:
+            reasons.append("region_missing")
+        return tuple(reasons)
 
 
 @dataclass(frozen=True)
@@ -323,9 +344,14 @@ class ActivityMatchEngine:
             must.append(
                 (tantivy.Occur.Must, self._any_or_all(tantivy, schema, "issue_regions", issue_values))
             )
-        # 约束 2：人的所在地（省、市都试）
-        user_regions = [r.upper() for r in card.regions if r] or [card.country.upper()]
-        must.append((tantivy.Occur.Must, self._any_or_all(tantivy, schema, "regions", user_regions)))
+        # 约束 2：人的所在地（省、市都试）。用户没填地区时**不加约束**：
+        # 放行全部地区并把结果标 degraded，而不是退化成「只匹配国家级活动」——
+        # 后者会把省市限定的高价值活动全部静默漏掉。
+        user_regions = [region.upper() for region in card.regions if region]
+        if user_regions:
+            must.append(
+                (tantivy.Occur.Must, self._any_or_all(tantivy, schema, "regions", user_regions))
+            )
 
         must.append((tantivy.Occur.Must, self._any_or_all(tantivy, schema, "countries", [card.country.upper()])))
         must.append((tantivy.Occur.Must, self._any_or_all(tantivy, schema, "banks", [card.bank.upper()])))
@@ -419,6 +445,24 @@ class ActivityMatchEngine:
         """用用户全部卡片召回，按 group 聚合后返回全部结果。"""
         return self._collect(ctx)
 
+    def has_activity(self, activity_id: int) -> bool:
+        """这条活动是否在索引里。迁移期用来区分「新表活动」和「旧表活动」。"""
+
+        snap = self._snapshot
+        return bool(snap is not None and activity_id in snap.activity_map)
+
+    def match_activity(self, ctx: MatchContext, activity_id: int) -> dict[str, Any] | None:
+        """单条活动的命中结果：详情页只需知道「这一条适不适合我」。
+
+        只看 group 聚合里的 tiers，不用分页；命中多条档位时返回聚合项（含 tiers）。
+        """
+        for item in self._collect(ctx):
+            if item["activity_id"] == activity_id:
+                return item
+            if any(tier["activity_id"] == activity_id for tier in item["tiers"]):
+                return item
+        return None
+
     def match_page(
         self,
         ctx: MatchContext,
@@ -480,7 +524,8 @@ class ActivityMatchEngine:
                 if not self._passes_long_tail(act, ctx, weekday):
                     continue
 
-                confidence = "degraded" if card.issue_guessed else "exact"
+                reasons = card.confidence_reasons
+                confidence = "degraded" if reasons else "exact"
                 group_id = act["group_id"]
                 tier = {
                     "activity_id": act["id"],
@@ -492,6 +537,7 @@ class ActivityMatchEngine:
                     "frequency": act["frequency"],
                     "max_times": act["max_times"],
                     "confidence": confidence,
+                    "confidence_reasons": list(reasons),
                 }
 
                 entry = groups.get(group_id)
@@ -503,9 +549,11 @@ class ActivityMatchEngine:
                         "detail": act["raw_json"].get("description", ""),
                         "cards": [],
                         "warnings": set(),
+                        "reasons": set(),
                         "merchant_regions": act["merchant_regions"],
                     }
                 entry["tiers"].append(tier)
+                entry["reasons"].update(reasons)
                 entry["warnings"].update(self._merchant_warnings(act, ctx))
                 if card.card_id not in [c["card_id"] for c in entry["cards"]]:
                     entry["cards"].append(
@@ -564,7 +612,8 @@ class ActivityMatchEngine:
                     "tier_count": len(tiers),
                     "tiers": tiers,
                     "matched_cards": entry["cards"],
-                    "confidence": best["confidence"],
+                    "confidence": "degraded" if entry["reasons"] else "exact",
+                    "confidence_reasons": sorted(entry["reasons"]),
                     "merchant_regions": entry["merchant_regions"],
                     "warnings": sorted(entry["warnings"]),
                     "detail": entry["detail"],
