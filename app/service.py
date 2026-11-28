@@ -23,6 +23,7 @@ from .models import (
     ACCOUNT_STATUS_LABELS,
     ACTIVITY_TYPE_LABELS,
     CARD_LEVEL_OPTIONS_BY_NETWORK,
+    CARD_LEVEL_LABELS,
     CARD_NETWORK_LABELS,
     CARD_REQUEST_STATUSES,
     CARD_TYPE_LABELS,
@@ -57,6 +58,7 @@ from .models import (
     VerificationStatus,
     activity_metadata,
     parse_datetime,
+    to_beijing_text,
     to_iso,
     utc_now,
 )
@@ -160,7 +162,7 @@ class ActivityService:
         values = self._activity_values(payload, existing=existing)
         command = UpdateActivityCommand(**{key: values[key] for key in UpdateActivityCommand.__dataclass_fields__})
         updated = self.repository.update_activity(activity_id, command)
-        if payload.get("card_codes") is not None or "card_codes" in payload:
+        if "card_codes" in payload or "card_product_code" in payload:
             self.repository.set_activity_cards(activity_id, values["card_codes"])
         return updated
 
@@ -174,6 +176,7 @@ class ActivityService:
             verification_status=self._coerce_optional_int(payload.get("verification_status"), "verification_status"),
             created_by=payload.get("created_by"),
             card_code=payload.get("card_code"),
+            card_network_code=payload.get("card_network_code"),
             ends_before=parse_datetime(payload.get("ends_before")) if payload.get("ends_before") else None,
             page=self._coerce_positive_int(payload.get("page"), "page", default=1),
             page_size=self._coerce_positive_int(payload.get("page_size"), "page_size", default=20, upper_bound=100),
@@ -334,7 +337,24 @@ class ActivityService:
 
         estimated_value_amount = self._coerce_optional_amount(pick("estimated_value_amount"), "estimated_value_amount")
 
+        # 卡组织 / 卡种 / 等级限制和 card_products 用同一套 code 词表；只做展示与预筛，
+        # 命中判定始终只看 card_codes 与用户持卡的交集。
+        card_network_code = self._optional_code(pick("card_network_code"), "card_network_code", CARD_NETWORK_LABELS)
+        card_type_restriction = self._optional_code(
+            pick("card_type_restriction"), "card_type_restriction", CARD_TYPE_LABELS
+        )
+        card_level_requirement = self._optional_code(
+            pick("card_level_requirement"), "card_level_requirement", CARD_LEVEL_LABELS
+        )
+        source_type = pick("source_type")
+        if source_type is not None:
+            source_type = str(source_type).strip() or None
+
+        # `card_product_code` 是投稿表单的历史字段（单个 code，允许逗号分隔），
+        # 和 `card_codes` 等价；两者都给时以 `card_codes` 为准。
         card_codes = payload.get("card_codes")
+        if card_codes is None:
+            card_codes = payload.get("card_product_code")
         if card_codes is None and existing is not None:
             card_codes = existing.card_codes
         card_codes = self._validate_card_codes(card_codes)
@@ -356,6 +376,10 @@ class ActivityService:
             "issuer_bank_name": issuer_bank_name,
             "country_code": pick("country_code"),
             "region_code": pick("region_code"),
+            "card_network_code": card_network_code,
+            "card_type_restriction": card_type_restriction,
+            "card_level_requirement": card_level_requirement,
+            "source_type": source_type,
             "reward_detail": pick("reward_detail"),
             "estimated_value_amount": estimated_value_amount,
             "claim_reminder_enabled": claim_fields["claim_reminder_enabled"],
@@ -493,6 +517,19 @@ class ActivityService:
         if value < 0:
             raise ValidationError(f"{field_name} must be greater than or equal to 0")
         return value
+
+    @staticmethod
+    def _optional_code(raw_value: Any, field_name: str, vocabulary: dict[str, str]) -> str | None:
+        """校验一个可选 code 必须在给定词表里（和 card_products 共用 code）。"""
+
+        if raw_value is None:
+            return None
+        code = str(raw_value).strip()
+        if not code:
+            return None
+        if code not in vocabulary:
+            raise ValidationError(f"{field_name} is not supported")
+        return code
 
 
 class CardCatalogService:
@@ -829,7 +866,7 @@ class UserCardService:
                 subject = f"Bonusraders 领奖提醒：{activity.title}"
                 text = (
                     f"{account.email}，你持有的 {card_names} 命中的活动即将开放领奖：\n\n"
-                    f"{activity.title}\n领奖开始：{to_iso(activity.claim_starts_at)}\n{note}"
+                    f"{activity.title}\n领奖开始：{to_beijing_text(activity.claim_starts_at)}\n{note}"
                 )
                 email_log_id = self._send_email(account.email, "activity_claim_reminder", subject, text)
                 self.activity_repository.record_claim_dispatch(
@@ -907,7 +944,7 @@ class UserCardService:
             lines.append(f"{index}. {item.activity.title}")
             lines.append(f"   命中卡片：{card_names}")
             lines.append(f"   奖励：{reward}")
-            lines.append(f"   截止：{to_iso(item.activity.end_at)}")
+            lines.append(f"   截止：{to_beijing_text(item.activity.end_at)}")
             lines.append("")
         return "\n".join(lines).strip()
 

@@ -213,6 +213,10 @@ class Activity:
     issuer_bank_name: str | None
     country_code: str | None
     region_code: str | None
+    card_network_code: str | None
+    card_type_restriction: str | None
+    card_level_requirement: str | None
+    source_type: str | None
     reward_detail: str | None
     estimated_value_amount: float | None
     claim_reminder_enabled: int
@@ -252,6 +256,16 @@ class Activity:
         payload["event_type_label"] = EVENT_TYPE_LABELS.get(self.event_type_code, self.event_type_code)
         payload["urgency_level_label"] = URGENCY_LEVEL_LABELS.get(
             self.urgency_level_code, self.urgency_level_code
+        )
+        # 卡组织 / 卡种 / 等级限制复用 card_products 的 code 词表，标签从同一张表派生。
+        payload["card_network_label"] = (
+            CARD_NETWORK_LABELS.get(self.card_network_code) if self.card_network_code else None
+        )
+        payload["card_type_restriction_label"] = (
+            CARD_TYPE_LABELS.get(self.card_type_restriction) if self.card_type_restriction else None
+        )
+        payload["card_level_requirement_label"] = (
+            CARD_LEVEL_LABELS.get(self.card_level_requirement) if self.card_level_requirement else None
         )
         return payload
 
@@ -298,6 +312,10 @@ class CreateActivityCommand:
     issuer_bank_name: str | None
     country_code: str | None
     region_code: str | None
+    card_network_code: str | None
+    card_type_restriction: str | None
+    card_level_requirement: str | None
+    source_type: str | None
     reward_detail: str | None
     estimated_value_amount: float | None
     claim_reminder_enabled: int
@@ -335,6 +353,10 @@ class UpdateActivityCommand:
     issuer_bank_name: str | None = None
     country_code: str | None = None
     region_code: str | None = None
+    card_network_code: str | None = None
+    card_type_restriction: str | None = None
+    card_level_requirement: str | None = None
+    source_type: str | None = None
     reward_detail: str | None = None
     estimated_value_amount: float | None = None
     claim_reminder_enabled: int | None = None
@@ -371,6 +393,7 @@ class ActivityListQuery:
     verification_status: int | None = None
     created_by: str | None = None
     card_code: str | None = None
+    card_network_code: str | None = None
     ends_before: datetime | None = None
     page: int = 1
     page_size: int = 20

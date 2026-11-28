@@ -203,6 +203,8 @@ class MemoryRepository(
             rows = [row for row in rows if row["created_by"] == query.created_by]
         if query.card_code:
             rows = [row for row in rows if query.card_code in self.activity_cards.get(row["id"], [])]
+        if query.card_network_code:
+            rows = [row for row in rows if self._activity_matches_network(row, query.card_network_code)]
         if query.ends_before is not None:
             rows = [row for row in rows if row["end_at"] <= query.ends_before]
         if query.keyword:
@@ -227,6 +229,17 @@ class MemoryRepository(
         ]
         rows.sort(key=lambda row: (row["end_at"], -(row["value_score"] or 0), -row["id"]))
         return [self._to_activity(row) for row in rows]
+
+    def _activity_matches_network(self, row: dict[str, Any], network_code: str) -> bool:
+        """卡组织筛选：看活动声明的卡组织限制，或挂在的卡里是否有该卡组织的卡。"""
+
+        if row.get("card_network_code") == network_code:
+            return True
+        for code in self.activity_cards.get(row["id"], []):
+            product = self.card_products.get(code)
+            if product is not None and product.network_code == network_code:
+                return True
+        return False
 
     def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
         self._must_activity_row(activity_id)

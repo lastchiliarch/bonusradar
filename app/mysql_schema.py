@@ -82,6 +82,10 @@ CREATE TABLE IF NOT EXISTS `wool_activities` (
   `issuer_bank_name` VARCHAR(128) DEFAULT NULL,
   `country_code` VARCHAR(8) DEFAULT NULL,
   `region_code` VARCHAR(32) DEFAULT NULL,
+  `card_network_code` VARCHAR(32) DEFAULT NULL,
+  `card_type_restriction` VARCHAR(32) DEFAULT NULL,
+  `card_level_requirement` VARCHAR(64) DEFAULT NULL,
+  `source_type` VARCHAR(64) DEFAULT NULL,
   `reward_detail` TEXT DEFAULT NULL,
   `estimated_value_amount` DECIMAL(12,2) DEFAULT NULL,
   `claim_reminder_enabled` TINYINT NOT NULL DEFAULT 0,
@@ -300,6 +304,26 @@ MYSQL_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
         "card_requests",
         "nickname",
         "ALTER TABLE `card_requests` ADD COLUMN `nickname` VARCHAR(64) DEFAULT NULL AFTER `input_text`",
+    ),
+    (
+        "wool_activities",
+        "card_network_code",
+        "ALTER TABLE `wool_activities` ADD COLUMN `card_network_code` VARCHAR(32) DEFAULT NULL AFTER `region_code`",
+    ),
+    (
+        "wool_activities",
+        "card_type_restriction",
+        "ALTER TABLE `wool_activities` ADD COLUMN `card_type_restriction` VARCHAR(32) DEFAULT NULL AFTER `card_network_code`",
+    ),
+    (
+        "wool_activities",
+        "card_level_requirement",
+        "ALTER TABLE `wool_activities` ADD COLUMN `card_level_requirement` VARCHAR(64) DEFAULT NULL AFTER `card_type_restriction`",
+    ),
+    (
+        "wool_activities",
+        "source_type",
+        "ALTER TABLE `wool_activities` ADD COLUMN `source_type` VARCHAR(64) DEFAULT NULL AFTER `card_level_requirement`",
     ),
 )
 

@@ -56,6 +56,7 @@ from .repository import (
 ACTIVITY_COLUMNS = """
   id, title, summary, content, source_url, deep_link, landing_page_url, image_url, image_asset_id,
   activity_type, event_type_code, issuer_bank_code, issuer_bank_name, country_code, region_code,
+  card_network_code, card_type_restriction, card_level_requirement, source_type,
   reward_detail, estimated_value_amount, claim_reminder_enabled, claim_delay_days, claim_release_time,
   claim_notify_at, claim_starts_at, claim_note, participation_condition, participation_steps, risk_tip,
   value_score, urgency_level_code, tags, submission_source, start_at, end_at, lifecycle_status,
@@ -66,6 +67,7 @@ ACTIVITY_COLUMNS = """
 ACTIVITY_INSERT_COLUMNS = """
   title, summary, content, source_url, deep_link, landing_page_url, image_url, image_asset_id,
   activity_type, event_type_code, issuer_bank_code, issuer_bank_name, country_code, region_code,
+  card_network_code, card_type_restriction, card_level_requirement, source_type,
   reward_detail, estimated_value_amount, claim_reminder_enabled, claim_delay_days, claim_release_time,
   claim_notify_at, claim_starts_at, claim_note, participation_condition, participation_steps, risk_tip,
   value_score, urgency_level_code, tags, submission_source, start_at, end_at, lifecycle_status,
@@ -332,6 +334,14 @@ class MySQLRepository(
         if query.card_code:
             where.append("EXISTS (SELECT 1 FROM activity_cards ac WHERE ac.activity_id = a.id AND ac.product_code = %s)")
             values.append(query.card_code)
+        if query.card_network_code:
+            # 卡组织筛选：活动声明的卡组织限制，或挂在的卡里出现该卡组织的卡。
+            where.append(
+                "(a.card_network_code = %s OR EXISTS ("
+                "SELECT 1 FROM activity_cards ac JOIN card_products cp ON cp.code = ac.product_code "
+                "WHERE ac.activity_id = a.id AND cp.network_code = %s))"
+            )
+            values.extend([query.card_network_code, query.card_network_code])
         if query.keyword:
             where.append("(a.title LIKE %s OR a.summary LIKE %s)")
             keyword = f"%{query.keyword.strip()}%"
