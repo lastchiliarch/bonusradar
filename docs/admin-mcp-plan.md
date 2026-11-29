@@ -144,21 +144,23 @@ if __name__ == "__main__":
   不在中间件解析 JSON-RPC body。
 - 以后要自建/IdP，换成 SDK 的 `TokenVerifier + AuthSettings` 即可，工具代码不动。
 
-## 4. 工具面（4 个）
+## 4. 工具面（5 个）
 
-活动相关只有一个录入工具；卡目录单独两个工具，职责清晰：
+活动相关只有一个录入工具；卡目录是「读枚举 / 搜索 / 新建 / 更新」四个动作：
 
 ```python
 catalog_options() -> dict
 catalog_search(query: str, limit: int = 20) -> dict
-catalog_ensure(issuer: dict | None = None, product: dict | None = None, dry_run: bool = True) -> dict
+catalog_create(issuer: dict | None = None, product: dict | None = None, dry_run: bool = True) -> dict
+catalog_update(issuer: dict | None = None, product: dict | None = None, dry_run: bool = True) -> dict
 activity_ingest(rows: list[dict], dry_run: bool = True, strict_catalog: bool = True) -> dict
 ```
 
-- `catalog_options`：返回卡组织、卡种、国家与 `levels_by_network` 联动表，选 code 前先读。
-- `catalog_search`：按 code / 名称 / 别名搜发卡行与卡产品，供调用侧映射。
-- `catalog_ensure`：创建/更新发卡行与卡产品；`product.issuer_code` 可指向同一次创建的 issuer；
-  `dry_run` 默认 True，且 dry-run 也会校验 network/level 联动与 issuer 是否存在。
+- `catalog_options`：只读，返回卡组织、卡种、国家与 `levels_by_network` 联动表。
+- `catalog_search`：只读，按 code / 名称 / 别名搜发卡行与卡产品。
+- `catalog_create`：新建发卡行/卡产品；**code 已存在会报错，不覆盖**。
+- `catalog_update`：更新已有项，只改传入字段，其余保持原值；code 不存在会报错。
+- 两个写工具都默认 `dry_run=True`，且 dry-run 也校验 network/level 联动与 issuer 是否存在。
 - `activity_ingest`：
   - `rows` 缺 `id` 自动分配（`MAX(id)+1`），`group_id` 默认 `str(id)`；
   - `strict_catalog=True`（默认）：`banks` / `product_ids` 不在目录里会**整批拒绝**并返回
@@ -182,12 +184,13 @@ activity_ingest(rows: list[dict], dry_run: bool = True, strict_catalog: bool = T
 
 ### 卡目录补全
 
-`catalog_ensure_product` 的顺序：
+补卡目录的顺序：
 
-1. `catalog_search` 先模糊找（别名/银行/卡种），命中就返回已有 code；
-2. 未命中 → `catalog_ensure_product(dry_run=True)` 预览要创建的 issuer/product；
-3. 再 `dry_run=False` 落库；
-4. 返回 `product_code` 给活动行使用（`product_ids` 用大写）。
+1. `catalog_options` 看合法 network/level 组合；
+2. `catalog_search` 先模糊找（别名/银行/卡种），命中就返回已有 code；
+3. 未命中 → `catalog_create(dry_run=True)` 预览；需要改已有项用 `catalog_update`；
+4. 再 `dry_run=False` 落库；
+5. 返回 `product_code` 给活动行使用（`product_ids` 用大写）。
 
 发卡行不存在时，`issuer` 参数一并创建；网络/等级组合由现有
 `CardCatalogService.upsert_card_product` 校验（非法组合直接报错）。
@@ -207,7 +210,7 @@ Pi / LLM 抽取（调用侧完成）
         │  地区用 GB/T 2260；卡 code 先用 /api/meta/card-catalog 或
         │  app/regions.py 对照，不确定就交给 catalog 参数补
         ▼
-MCP: catalog_search(银行/卡名) → 缺卡则 catalog_ensure(issuer/product, dry_run)
+MCP: catalog_search(银行/卡名) → 缺卡则 catalog_create(issuer/product, dry_run)
         ▼
 MCP: activity_ingest(rows, dry_run=True)
         │  strict_catalog 默认拒绝未知 bank/product，返回具体 code
@@ -221,7 +224,7 @@ Pi 复核（可人工看一眼）→ activity_ingest(rows, dry_run=False)
 
 - 每条活动保留原文证据（群、消息 id、原句）在 `raw_json`，便于回溯；
 - 金额/频率不确定时宁可不填（走派生默认），不要瞎猜；
-- 地区必须用 GB/T 2260；卡产品先 `catalog_search`，缺的用 `catalog_ensure` 创建；
+- 地区必须用 GB/T 2260；卡产品先 `catalog_search`，缺的用 `catalog_create` 创建；
 - 一次导入一批（10–50 条），失败行集中返回，避免逐条往返。
 
 ## 6. 安全与运维
@@ -240,7 +243,7 @@ Pi 复核（可人工看一眼）→ activity_ingest(rows, dry_run=False)
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| P1 | `app/mcp_server.py`（stdio）+ `catalog_options/catalog_search/catalog_ensure/activity_ingest` + 自动 id + token 配置 + 测试 | ✅ |
+| P1 | `app/mcp_server.py`（stdio）+ `catalog_options/catalog_search/catalog_create/catalog_update/activity_ingest` + 自动 id + token 配置 + 测试 | ✅ |
 | P2 | HTTP 传输 + Bearer middleware（同一份 server，`--transport http`） | ✅ |
 | P3 | Pi/微信抽取提示词与脚本串联（不放进 MCP） | 下一步 |
 | P4 | 幂等 `source_ref`（可选，重复抽取时再加） | 待定 |
@@ -249,7 +252,7 @@ Pi 复核（可人工看一眼）→ activity_ingest(rows, dry_run=False)
 
 ## 8. 已确认的决策
 
-1. 活动相关只保留一个录入工具，清洗在调用侧；卡目录由 `catalog_search/catalog_ensure` 负责。
+1. 活动相关只保留一个录入工具，清洗在调用侧；卡目录由 `catalog_search/catalog_create/catalog_update` 负责。
 2. token 用配置文件人工维护，暂不做自助创建/数据库表。
 3. 先 stdio；需要远程时 `--transport http` + Bearer token。
 4. 默认 `dry_run=True`；活动引用的 bank/product 不存在时整批拒绝，不静默写入。

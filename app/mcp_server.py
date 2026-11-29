@@ -33,7 +33,7 @@ MCP_INSTRUCTIONS = """Bonusradar 活动录入。
 1. 先读 docs/activity-dimension-model.md §5.4 的字段契约；
 2. 地区用 GB/T 2260（省 2 位 / 市 4 位），不确定就先不要填；
 3. 活动引用的 banks / product_ids 必须已在目录里；缺卡先用 catalog_search 查，
-   再用 catalog_ensure 创建（默认 dry_run）；
+   再用 catalog_create 创建（默认 dry_run）；
 4. 第一次调用保持 dry_run=True 复核，确认后再 dry_run=False；
 5. 不合格行会返回 errors，并落 activity_rejected。
 """
@@ -87,7 +87,7 @@ def ingest_activity_rows(
     """纯函数形式的核心逻辑，便于测试；MCP 工具只是加鉴权后调用它。
 
     ``strict_catalog=True`` 时，引用了目录里不存在的 banks / product_ids 会**整批拒绝**，
-    避免写入一条永远匹配不到任何人的活动。缺卡应先用 ``catalog_ensure`` 创建。
+    避免写入一条永远匹配不到任何人的活动。缺卡应先用 ``catalog_create`` 创建。
     """
 
     if not isinstance(rows, list) or not rows:
@@ -105,7 +105,7 @@ def ingest_activity_rows(
             "unknown_product_ids": unknown_products,
             "message": (
                 "活动引用了目录中不存在的发卡行/卡产品；先用 catalog_search 查询，"
-                "再用 catalog_ensure 创建（dry_run 复核后落库），然后重新导入。"
+                "再用 catalog_create 创建（dry_run 复核后落库），然后重新导入。"
             ),
         }
 
@@ -190,46 +190,106 @@ def search_catalog(
     return {"issuers": issuers, "products": products.get("items", []), "total_products": products.get("total", 0)}
 
 
-def ensure_catalog(
+def save_catalog(
     catalog_service: CardCatalogService,
     *,
     issuer: dict[str, Any] | None = None,
     product: dict[str, Any] | None = None,
     dry_run: bool = True,
+    mode: str = "create",
 ) -> dict[str, Any]:
-    """创建/更新发卡行与卡产品；默认只预览。"""
+    """创建或更新发卡行/卡产品；mode 必须是 create 或 update。
 
+    create：code 已存在则报错，绝不覆盖；
+    update：code 不存在则报错；只更新传入的字段，其余保持原值。
+    dry-run 也走同一套校验（network/level 联动、issuer 存在等）。
+    """
+
+    if mode not in {"create", "update"}:
+        raise ValidationError("mode must be create or update")
     if not issuer and not product:
         raise ValidationError("issuer or product is required")
-    result: dict[str, Any] = {"ok": True, "dry_run": dry_run, "issuer": None, "product": None}
+
+    repository = catalog_service.repository
+    result: dict[str, Any] = {
+        "ok": True,
+        "dry_run": dry_run,
+        "mode": mode,
+        "issuer": None,
+        "product": None,
+    }
     try:
         assume_issuer = None
         if issuer:
+            code = str(issuer.get("code") or "").strip()
+            current = repository.get_issuer(code) if code else None
+            if mode == "create" and current is not None:
+                raise ValidationError(f"issuer {code} already exists")
+            if mode == "update" and current is None:
+                raise ValidationError(f"issuer {code} does not exist")
+            merged = {
+                **(
+                    {}
+                    if current is None
+                    else {"code": current.code, "name": current.name, "country_code": current.country_code}
+                ),
+                **issuer,
+            }
+            validated = catalog_service.validate_issuer(merged)
+            assume_issuer = validated["code"]
             if dry_run:
-                validated = catalog_service.validate_issuer(issuer)
-                assume_issuer = validated["code"]
                 result["issuer"] = {"planned": validated}
             else:
-                created = catalog_service.upsert_issuer(issuer)
-                assume_issuer = created.code
-                result["issuer"] = {"code": created.code, "name": created.name}
+                saved = catalog_service.upsert_issuer(validated)
+                result["issuer"] = {"code": saved.code, "name": saved.name}
+
         if product:
+            code = str(product.get("code") or "").strip()
+            current_product = repository.get_card_product(code) if code else None
+            if mode == "create" and current_product is not None:
+                raise ValidationError(f"card product {code} already exists")
+            if mode == "update" and current_product is None:
+                raise ValidationError(f"card product {code} does not exist")
+            merged_product = {
+                **(
+                    {}
+                    if current_product is None
+                    else {
+                        "code": current_product.code,
+                        "display_name": current_product.display_name,
+                        "alias": current_product.alias,
+                        "issuer_code": current_product.issuer_code,
+                        "network_code": current_product.network_code,
+                        "level_code": current_product.level_code,
+                        "type_code": current_product.type_code,
+                    }
+                ),
+                **product,
+            }
+            validated_product = catalog_service.validate_card_product(
+                merged_product, assume_issuer=assume_issuer
+            )
             if dry_run:
-                validated = catalog_service.validate_card_product(
-                    product, assume_issuer=assume_issuer
-                )
-                result["product"] = {"planned": validated}
+                result["product"] = {"planned": validated_product}
             else:
-                created = catalog_service.upsert_card_product(product)
+                saved_product = catalog_service.upsert_card_product(validated_product)
                 result["product"] = {
-                    "code": created.code,
-                    "display_name": created.display_name,
-                    "issuer_code": created.issuer_code,
-                    "alias": created.alias,
+                    "code": saved_product.code,
+                    "display_name": saved_product.display_name,
+                    "alias": saved_product.alias,
+                    "issuer_code": saved_product.issuer_code,
                 }
     except ValidationError as error:
         result.update({"ok": False, "error": str(error)})
     return result
+
+
+def create_catalog(catalog_service: CardCatalogService, **kwargs: Any) -> dict[str, Any]:
+    return save_catalog(catalog_service, mode="create", **kwargs)
+
+
+def update_catalog(catalog_service: CardCatalogService, **kwargs: Any) -> dict[str, Any]:
+    return save_catalog(catalog_service, mode="update", **kwargs)
 
 
 def create_mcp_server(
@@ -259,12 +319,12 @@ def create_mcp_server(
         return search_catalog(catalog_service, query, limit=limit)
 
     @mcp.tool()
-    def catalog_ensure(
+    def catalog_create(
         issuer: dict | None = None,
         product: dict | None = None,
         dry_run: bool = True,
     ) -> dict:
-        """创建/更新发卡行与卡产品（默认 dry-run）。
+        """新建发卡行/卡产品；code 已存在会报错，不覆盖（默认 dry-run）。
 
         issuer:  {"code": "psbc_cn", "name": "中国邮政储蓄银行", "country_code": "CN"}
         product: {"code": "psbc_credit", "display_name": "邮储信用卡",
@@ -274,7 +334,18 @@ def create_mcp_server(
         """
 
         require_scope("catalog:write")
-        return ensure_catalog(catalog_service, issuer=issuer, product=product, dry_run=dry_run)
+        return create_catalog(catalog_service, issuer=issuer, product=product, dry_run=dry_run)
+
+    @mcp.tool()
+    def catalog_update(
+        issuer: dict | None = None,
+        product: dict | None = None,
+        dry_run: bool = True,
+    ) -> dict:
+        """更新已有发卡行/卡产品；只改传入字段，code 不存在会报错（默认 dry-run）。"""
+
+        require_scope("catalog:write")
+        return update_catalog(catalog_service, issuer=issuer, product=product, dry_run=dry_run)
 
     @mcp.tool()
     def activity_ingest(
@@ -287,7 +358,7 @@ def create_mcp_server(
         rows: 活动行数组，字段见契约；缺 id 时自动分配。
         dry_run: 默认 True，只校验和预览；确认后再传 False 落库。
         strict_catalog: 默认 True；banks/product_ids 不在目录里会整批拒绝，
-                        先用 catalog_search / catalog_ensure 补齐。
+                        先用 catalog_search / catalog_create 补齐。
         """
 
         require_scope("activity:write")
