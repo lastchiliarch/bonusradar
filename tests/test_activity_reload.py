@@ -114,6 +114,14 @@ class ActivityReloaderTest(unittest.TestCase):
         expected = int(datetime(2026, 11, 29, 2, 59, 14, tzinfo=timezone.utc).timestamp())
         self.assertEqual((2, expected, 123), source.fingerprint())
 
+    def test_fingerprint_tolerates_decimal_epoch(self):
+        from decimal import Decimal
+
+        source = SqlActivitySource(
+            fetch_all=lambda sql, params: [{"n": 2, "m": Decimal("1795921154.000"), "h": Decimal("123")}]
+        )
+        self.assertEqual((2, 1795921154, 123), source.fingerprint())
+
     def test_env_gate_is_off_by_default(self):
         import os
 

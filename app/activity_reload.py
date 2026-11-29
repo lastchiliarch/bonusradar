@@ -72,8 +72,11 @@ def _as_epoch(value: Any) -> int:
     text = str(value).strip()
     if not text:
         return 0
-    if text.lstrip("-").isdigit():
-        return int(text)
+    try:
+        # 数字 / Decimal("1795921154.000") 都先按 epoch 秒处理
+        return int(float(text))
+    except ValueError:
+        pass
     try:
         return int(ensure_utc(datetime.fromisoformat(text)).timestamp())
     except ValueError:

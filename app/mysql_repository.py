@@ -635,7 +635,7 @@ class MySQLRepository(
               (user_uid, username, password_hash, email, email_verified, status, push_email_enabled,
                push_min_value_amount, pending_email,
                pending_email_verified, closed_at, deleted_at, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s)
             """,
             (
                 command.user_uid,
