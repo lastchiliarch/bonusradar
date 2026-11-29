@@ -21,3 +21,6 @@ backups/
 
 # agent 工作目录
 .pi/
+
+# MCP 管理员 token（人工维护，勿提交）
+config/mcp_tokens.json

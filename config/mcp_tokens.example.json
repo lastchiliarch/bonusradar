@@ -1,0 +1,10 @@
+{
+  "tokens": [
+    {
+      "name": "pi-local",
+      "token": "replace-with-a-random-token",
+      "scopes": ["activity:write", "catalog:write"],
+      "enabled": true
+    }
+  ]
+}

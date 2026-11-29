@@ -129,6 +129,7 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 - `docs/mysql-schema.sql` — MySQL DDL
 - `docs/auth.md` — 账号与登录（用户名/密码、可选邮箱）
 - `docs/resend-integration-guide.md`
+- `docs/admin-mcp-plan.md` — 管理员 MCP：单工具活动录入、token 配置文件、stdio/HTTP
 
 ## 已知遗留
 

@@ -3,6 +3,10 @@
 目标：把微信群聊记录 → LLM 抽取 → 活动入库 + 卡目录补全，收敛成一套**可审计、可校验、
 默认 dry-run** 的管理员接口，让 Pi（或其它 MCP 客户端）安全地写入 `activity` 表。
 
+**已确认的落地范围（2026-11-29）**：活动相关只保留一个 `activity_ingest` 工具，
+清洗在调用侧（Pi/LLM）完成；token 先用 `config/mcp_tokens.json` 人工维护；
+先走 stdio，需要远程再开 HTTP。下文保留调研过程，最终以本节和 §3–§4 为准。
+
 结论先说：
 
 1. **用官方 MCP Python SDK（`mcp==2.3.0`）做 MCP server**，比自建 JSON-RPC 省事，依赖可控。
@@ -107,88 +111,53 @@ if __name__ == "__main__":
 
 ---
 
-## 3. Token 管理（轻量方案）
+## 3. Token 管理（配置文件，人工分配）
 
-### 数据表 `admin_tokens`
+不建表、不做自助创建。token 由管理员写进 **`config/mcp_tokens.json`**（`chmod 600`，
+已 gitignore），支持明文或哈希：
 
-```sql
-CREATE TABLE admin_tokens (
-  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  name VARCHAR(64) NOT NULL,
-  token_hash CHAR(64) NOT NULL,        -- sha256(token)，只存哈希
-  token_prefix VARCHAR(16) NOT NULL,   -- 便于识别，如 "br_" + 前 6 位
-  scopes JSON NOT NULL,                -- ["activity:write","catalog:write"]
-  created_by VARCHAR(64) NOT NULL,
-  expires_at DATETIME(3) DEFAULT NULL,
-  revoked_at DATETIME(3) DEFAULT NULL,
-  last_used_at DATETIME(3) DEFAULT NULL,
-  created_at DATETIME(3) NOT NULL,
-  UNIQUE KEY uniq_admin_tokens_hash (token_hash),
-  KEY idx_admin_tokens_name (name)
-);
+```json
+{
+  "tokens": [
+    {
+      "name": "pi-local",
+      "token": "br_xxxxxxxx",
+      "scopes": ["activity:write", "catalog:write"],
+      "enabled": true
+    },
+    {
+      "name": "ci-rotate",
+      "token_sha256": "<sha256 hex>",
+      "scopes": ["activity:write"]
+    }
+  ]
+}
 ```
 
-复用现有 `app/auth_support.py`：
+- 默认路径可用 `MCP_TOKENS_FILE` 覆盖；文件 world-readable 时启动会打 warning。
+- 生成 token：`python -c "import secrets; print('br_' + secrets.token_urlsafe(32))"`。
+- HTTP 传输用 `BearerAuthMiddleware`：`Authorization: Bearer <token>` → sha256 查表；
+  `enabled:false` / 无 scope 直接跳过；失败 401。
+- stdio 传输没有 HTTP 头，安全边界是启动它的进程，因此**不校验 token**；
+  工具内 `require_scope()` 在 stdio 下直接放行。
+- 权限在工具内检查（`activity:write` / `catalog:write`），不在中间件解析 JSON-RPC body。
+- 以后要自建/IdP，换成 SDK 的 `TokenVerifier + AuthSettings` 即可，工具代码不动。
 
-- `generate_auth_token()` = `secrets.token_urlsafe(32)`；
-- `hash_auth_token()` = `sha256`；查询按哈希走唯一索引，无需逐条 compare。
-
-### CLI（沿用 `python -m app.main`）
-
-```bash
-python -m app.main admin-token create --name pi-local \
-  --scope activity:write --scope catalog:write --expires-days 90
-# 只打印一次明文 token（形如 br_xxx）
-
-python -m app.main admin-token list
-python -m app.main admin-token revoke --name pi-local
-```
-
-### 校验中间件（HTTP 传输）
-
-自己写一个 Starlette middleware，而不是 SDK 的 OAuth：
-
-1. 取 `Authorization: Bearer <token>`；
-2. `sha256` 查 `admin_tokens`，检查 revoked/expires；
-3. 把 token 记录放进 `contextvars.ContextVar`，供工具内 `require_scope()` 使用；
-4. 按 token 复用现有 `SlidingWindowRateLimiter`（如 60 次/分钟）；
-5. `last_used_at` 最多每 60s 更新一次，避免每个请求写库；
-6. 401 时返回 `WWW-Authenticate: Bearer`，不暴露 token 是否存在。
-
-工具内做 scope 检查（比在 middleware 里解析 JSON-RPC body 简单、可靠）：
+## 4. 工具面（只有一个）
 
 ```python
-def require_scope(scope: str) -> None:
-    token = current_admin_token()
-    if token is None or scope not in token.scopes:
-        raise PermissionError(f"missing scope: {scope}")
+activity_ingest(rows: list[dict], catalog: list[dict] | None = None, dry_run: bool = True) -> dict
 ```
 
-### 为什么不用 OAuth / JWT
+- `rows`：活动行数组，字段见契约；缺 `id` 时自动分配（`MAX(id)+1`），`group_id` 默认 `str(id)`。
+- `catalog`：可选，`[{"issuer": {...}, "product": {...}}]`，同一次调用里补发卡行/卡产品；
+  复用 `CardCatalogService.upsert_issuer/upsert_card_product` 的校验。
+- `dry_run`：默认 `True`，只校验/预览，不落库；确认后调用方传 `False`。
+- 返回：`imported / rejected(id,title,errors) / assigned_ids / catalog / unknown_product_ids / ok`。
+- 不合格行照旧落 `activity_rejected`；未知卡产品只告警不拦截（可能同批 catalog 里刚创建）。
 
-- 现在只有一个内部使用方（Pi），没有第三方授权需求；
-- SDK 的 `AuthSettings` 必须配置 `issuer_url`，等于凭空多一个授权服务器；
-- 以后真要接企业 IdP，只需把 middleware 换成 SDK 的 `TokenVerifier` + `AuthSettings`，
-  工具代码不用动。
-
----
-
-## 4. 工具面（建议 10 个以内）
-
-| 工具 | scope | 作用 |
-|---|---|---|
-| `activity_contract` | read | 返回合法字段、枚举、示例（模型先读这个） |
-| `region_resolve(names)` | read | 中文省市名 → GB/T 2260 码（复用 `app/regions.py`） |
-| `catalog_search(query)` | read | 按 code/名称/别名/银行搜卡目录 |
-| `catalog_ensure_product(product, issuer?, dry_run=True)` | catalog:write | 缺卡时补发卡行/卡产品（复用 upsert 校验） |
-| `activity_validate(rows)` | read | 只校验，返回每行 errors + 规范化预览 |
-| `activity_import(rows, dry_run=True)` | activity:write | 写 `activity` / `activity_rejected`，默认 dry-run |
-| `activity_get(id)` / `activity_list(status?, keyword?)` | read | 查已入库活动 |
-| `activity_rejections(limit=20)` | read | 看最近被拒原因 |
-| `push_dispatch(activity_id?)` | push:write | 可选：导入后触发新表推送 |
-
-刻意**不**提供的：读微信数据库、任意 SQL、任意文件读取。微信读取继续走现有
-`wechat-summary` skill 的本地只读脚本，MCP 只接收结构化候选。
+刻意不提供：读活动列表、看 rejected、读微信库、任意 SQL、任意文件读取。
+这些由调用侧（Pi 脚本/本地只读工具）完成。
 
 ### 写入的两个关键约束
 
@@ -221,31 +190,27 @@ def require_scope(scope: str) -> None:
 wechat-summary 本地只读脚本（Python + libsqlcipher）
         │  原始消息（group_id, message_id, 时间, 文本）
         ▼
-Pi / LLM 抽取（半结构化）
-        │  {source_ref, title, banks, product_ids, regions, issue_regions,
+Pi / LLM 抽取（调用侧完成）
+        │  {title, banks, product_ids, regions, issue_regions,
         │   threshold_amount, discount_amount, frequency, max_times,
         │   start_time, end_time, confidence, evidence}
+        │  地区用 GB/T 2260；卡 code 先用 /api/meta/card-catalog 或
+        │  app/regions.py 对照，不确定就交给 catalog 参数补
         ▼
-MCP: region_resolve → catalog_search → catalog_ensure_product(dry_run)
+MCP: activity_ingest(rows, catalog?, dry_run=True)
+        │  返回 rejected/errors、assigned_ids、unknown_product_ids
         ▼
-MCP: activity_validate（迭代修错）
+Pi 复核（可人工看一眼）→ activity_ingest(rows, catalog?, dry_run=False)
         ▼
-MCP: activity_import(dry_run=True) → 人工/Pi 复核
-        ▼
-MCP: activity_import(dry_run=False)
-        ▼
-索引 ≤30s 追平；需要时 push_dispatch
+索引 ≤30s 追平；需要时 python -m app.main dispatch-pushes
 ```
 
 抽取侧建议：
 
-- 每条活动必须带 `source_ref` 与原文证据（群、消息 id、原句），便于回溯；
+- 每条活动保留原文证据（群、消息 id、原句）在 `raw_json`，便于回溯；
 - 金额/频率不确定时宁可不填（走派生默认），不要瞎猜；
-- 地区必须经 `region_resolve`，不要让模型直接写 `41`；
-- 卡产品必须经 `catalog_search`/`catalog_ensure_product`，不要直接造 code；
+- 地区必须用 GB/T 2260；卡产品先用目录搜索，缺的放进同一次 `catalog`；
 - 一次导入一批（10–50 条），失败行集中返回，避免逐条往返。
-
----
 
 ## 6. 安全与运维
 
@@ -261,21 +226,19 @@ MCP: activity_import(dry_run=False)
 
 ## 7. 实施阶段与工作量
 
-| 阶段 | 内容 | 估时 |
+| 阶段 | 内容 | 状态 |
 |---|---|---|
-| P1 | `app/mcp_server.py`（stdio）+ 只读/校验/导入 + 卡目录 + region + contract；`admin_tokens` 表与 CLI；测试 | 0.5–1 天 |
-| P2 | HTTP 传输 + Bearer middleware + 限流 + 审计日志 | 0.5 天 |
-| P3 | `source_ref` 幂等迁移 + 重导入/更新语义 | 0.5 天 |
-| P4 | 微信抽取提示词/脚本串起来（Pi skill 或独立脚本） | 0.5–1 天 |
-| P5 | 可选：`push_dispatch`、运营页面、OAuth/IdP | 按需 |
+| P1 | `app/mcp_server.py`（stdio）+ `activity_ingest` + 卡目录/自动 id + token 配置 + 测试 | ✅ |
+| P2 | HTTP 传输 + Bearer middleware（同一份 server，`--transport http`） | ✅ |
+| P3 | Pi/微信抽取提示词与脚本串联（不放进 MCP） | 下一步 |
+| P4 | 幂等 `source_ref`（可选，重复抽取时再加） | 待定 |
 
-依赖改动：`requirements.txt` 增加 `mcp==2.3.0`；其余复用现有 FastAPI/Pydantic/MySQL 组件。
+依赖：`requirements.txt` 增加 `mcp==2.3.0`；HTTP 复用现有 uvicorn/starlette。
 
----
+## 8. 已确认的决策
 
-## 8. 需要确认的决策
-
-1. **先 stdio 还是直接 HTTP？**（建议 stdio）
-2. **token 权限粒度**：一个全能 token，还是 `activity:write` / `catalog:write` 分开？（建议分开）
-3. 是否接受给 `activity` 加 `source_ref`（幂等键）？
-4. 卡产品创建是否允许 MCP 自动落库，还是必须 `dry_run=False` 二次确认？（建议二次确认）
+1. 活动相关只保留一个录入工具，清洗在调用侧。
+2. token 用配置文件人工维护，暂不做自助创建/数据库表。
+3. 先 stdio；需要远程时 `--transport http` + Bearer token。
+4. 默认 `dry_run=True`，调用方确认后显式关闭。
+5. `source_ref` 幂等键暂不加，重复抽取问题出现时再迁移。
