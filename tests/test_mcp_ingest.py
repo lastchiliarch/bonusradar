@@ -7,7 +7,7 @@ import unittest
 
 import anyio
 
-from app.mcp_server import create_mcp_server, ingest_activity_rows
+from app.mcp_server import create_mcp_server, ensure_catalog, ingest_activity_rows, search_catalog
 from tests.support import Harness
 
 NOW = int(time.time())
@@ -46,7 +46,6 @@ class McpIngestTest(unittest.TestCase):
     def ingest(self, rows, **kw):
         return ingest_activity_rows(
             self.h.activity_service,
-            self.h.catalog_service,
             self.h.repository,
             rows,
             **kw,
@@ -75,43 +74,74 @@ class McpIngestTest(unittest.TestCase):
         self.assertEqual(1, len(result["rejected"]))
         self.assertTrue(any("regions" in error for error in result["rejected"][0]["errors"]))
 
-    def test_unknown_product_is_warned_not_blocked(self) -> None:
-        result = self.ingest([activity_row(product_ids=["NOT_A_CARD"])], dry_run=True)
+    def test_unknown_product_is_rejected_by_default(self) -> None:
+        result = self.ingest([activity_row(product_ids=["NOT_A_CARD"])], dry_run=False)
+        self.assertFalse(result["ok"])
+        self.assertEqual(0, result["imported"])
+        self.assertEqual(["NOT_A_CARD"], result["unknown_product_ids"])
+        self.assertEqual(0, self.h.repository.count_activity_rows())
+
+    def test_unknown_bank_is_rejected_by_default(self) -> None:
+        result = self.ingest([activity_row(banks=["NOT_A_BANK"])], dry_run=False)
+        self.assertFalse(result["ok"])
+        self.assertEqual(["NOT_A_BANK"], result["unknown_issuers"])
+        self.assertEqual(0, self.h.repository.count_activity_rows())
+
+    def test_strict_catalog_can_be_disabled(self) -> None:
+        result = self.ingest(
+            [activity_row(product_ids=["NOT_A_CARD"])], dry_run=False, strict_catalog=False
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(1, result["imported"])
         self.assertEqual(["NOT_A_CARD"], result["unknown_product_ids"])
 
-    def test_catalog_can_create_missing_issuer_and_product(self) -> None:
-        catalog = [
-            {
-                "issuer": {"code": "test_bank", "name": "测试银行", "country_code": "CN"},
-                "product": {
-                    "code": "test_card",
-                    "display_name": "测试白金卡",
-                    "issuer_code": "test_bank",
-                    "network_code": "unionpay",
-                    "level_code": "platinum",
-                    "type_code": "credit",
-                },
-            }
-        ]
-        row = activity_row(banks=["TEST_BANK"], product_ids=["TEST_CARD"])
-        result = self.ingest([row], catalog=catalog, dry_run=False)
+    def test_catalog_ensure_creates_missing_issuer_and_product(self) -> None:
+        result = ensure_catalog(
+            self.h.catalog_service,
+            issuer={"code": "test_bank", "name": "测试银行", "country_code": "CN"},
+            product={
+                "code": "test_card",
+                "display_name": "测试白金卡",
+                "issuer_code": "test_bank",
+                "network_code": "unionpay",
+                "level_code": "platinum",
+                "type_code": "credit",
+            },
+            dry_run=False,
+        )
         self.assertTrue(result["ok"], result)
-        self.assertEqual("test_bank", result["catalog"]["issuers"][0]["code"])
-        self.assertEqual("test_card", result["catalog"]["products"][0]["code"])
+        self.assertEqual("test_bank", result["issuer"]["code"])
+        self.assertEqual("test_card", result["product"]["code"])
         self.assertIsNotNone(self.h.repository.get_card_product("test_card"))
-        self.assertEqual([], result["unknown_product_ids"])
 
-    def test_catalog_dry_run_does_not_create(self) -> None:
-        catalog = [{"issuer": {"code": "test_bank", "name": "测试银行"}}]
-        result = self.ingest([activity_row()], catalog=catalog, dry_run=True)
-        self.assertTrue(result["catalog"]["issuers"][0]["planned"])
+        row = activity_row(banks=["TEST_BANK"], product_ids=["TEST_CARD"])
+        imported = self.ingest([row], dry_run=False)
+        self.assertTrue(imported["ok"], imported)
+        self.assertEqual([], imported["unknown_product_ids"])
+
+    def test_catalog_ensure_dry_run_does_not_create(self) -> None:
+        result = ensure_catalog(
+            self.h.catalog_service,
+            issuer={"code": "test_bank", "name": "测试银行"},
+            dry_run=True,
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual({"planned": {"code": "test_bank", "name": "测试银行"}}, result["issuer"])
         self.assertIsNone(self.h.repository.get_issuer("test_bank"))
 
-    def test_bad_catalog_entry_reports_error(self) -> None:
-        catalog = [{"product": {"code": "x", "display_name": "X", "issuer_code": "missing"}}]
-        result = self.ingest([activity_row()], catalog=catalog, dry_run=False)
+    def test_catalog_ensure_reports_validation_error(self) -> None:
+        result = ensure_catalog(
+            self.h.catalog_service,
+            product={"code": "x", "display_name": "X", "issuer_code": "missing"},
+            dry_run=False,
+        )
         self.assertFalse(result["ok"])
-        self.assertEqual(1, len(result["catalog"]["errors"]))
+        self.assertIn("issuer", result["error"])
+
+    def test_catalog_search_finds_issuers_and_products(self) -> None:
+        result = search_catalog(self.h.catalog_service, "汇丰")
+        self.assertTrue(result["issuers"])
+        self.assertTrue(result["products"])
 
 
 class McpProtocolTest(unittest.TestCase):
@@ -127,7 +157,10 @@ class McpProtocolTest(unittest.TestCase):
             async def main():
                 async with Client(mcp) as client:
                     tools = await client.list_tools()
-                    self.assertEqual(["activity_ingest"], [tool.name for tool in tools.tools])
+                    self.assertEqual(
+                        {"catalog_search", "catalog_ensure", "activity_ingest"},
+                        {tool.name for tool in tools.tools},
+                    )
                     result = await client.call_tool(
                         "activity_ingest", {"rows": [activity_row()], "dry_run": True}
                     )

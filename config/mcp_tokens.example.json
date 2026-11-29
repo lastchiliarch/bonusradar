@@ -3,7 +3,11 @@
     {
       "name": "pi-local",
       "token": "replace-with-a-random-token",
-      "scopes": ["activity:write", "catalog:write"],
+      "scopes": [
+        "activity:write",
+        "catalog:read",
+        "catalog:write"
+      ],
       "enabled": true
     }
   ]

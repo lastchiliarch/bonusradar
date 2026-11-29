@@ -32,7 +32,8 @@ MCP_INSTRUCTIONS = """Bonusradar 活动录入。
 调用方（Pi/LLM）负责从微信群记录里抽取结构化候选。本工具只做校验与入库：
 1. 先读 docs/activity-dimension-model.md §5.4 的字段契约；
 2. 地区用 GB/T 2260（省 2 位 / 市 4 位），不确定就先不要填；
-3. 缺卡时把 issuer/product 放进 catalog，与活动一起提交；
+3. 活动引用的 banks / product_ids 必须已在目录里；缺卡先用 catalog_search 查，
+   再用 catalog_ensure 创建（默认 dry_run）；
 4. 第一次调用保持 dry_run=True 复核，确认后再 dry_run=False；
 5. 不合格行会返回 errors，并落 activity_rejected。
 """
@@ -44,38 +45,69 @@ def _next_activity_id(repository: ActivityRepository, count: int) -> list[int]:
     return list(range(start, start + count))
 
 
-def _unknown_product_ids(
-    repository: CatalogRepository, rows: Iterable[Mapping[str, Any]]
-) -> list[str]:
-    wanted: set[str] = set()
-    for row in rows:
-        values = row.get("product_ids") or []
-        if isinstance(values, str):
-            values = [values]
-        wanted.update(str(value).strip().upper() for value in values if str(value).strip())
-    wanted.discard("ALL")
-    if not wanted:
-        return []
-    known = {
-        product.code.upper()
-        for product in repository.list_card_products_by_codes(sorted(code.lower() for code in wanted))
+def _tokens(value: Any) -> set[str]:
+    if value is None:
+        return set()
+    if isinstance(value, str):
+        value = [value]
+    return {
+        str(item).strip().upper()
+        for item in value
+        if str(item).strip() and str(item).strip().upper() != "ALL"
     }
-    return sorted(wanted - known)
+
+
+def _unknown_catalog_refs(
+    repository: CatalogRepository, rows: Iterable[Mapping[str, Any]]
+) -> tuple[list[str], list[str]]:
+    """返回 (未知发卡行 code, 未知卡产品 code)。"""
+
+    banks: set[str] = set()
+    products: set[str] = set()
+    for row in rows:
+        banks.update(_tokens(row.get("banks")))
+        products.update(_tokens(row.get("product_ids")))
+
+    unknown_banks = sorted(code for code in banks if repository.get_issuer(code.lower()) is None)
+    known_products = {
+        product.code.upper()
+        for product in repository.list_card_products_by_codes(sorted(code.lower() for code in products))
+    } if products else set()
+    return unknown_banks, sorted(products - known_products)
 
 
 def ingest_activity_rows(
     activity_service: ActivityService,
-    catalog_service: CardCatalogService,
     repository: ActivityRepository,
     rows: list[dict[str, Any]],
     *,
-    catalog: list[dict[str, Any]] | None = None,
     dry_run: bool = True,
+    strict_catalog: bool = True,
 ) -> dict[str, Any]:
-    """纯函数形式的核心逻辑，便于测试；MCP 工具只是加鉴权后调用它。"""
+    """纯函数形式的核心逻辑，便于测试；MCP 工具只是加鉴权后调用它。
+
+    ``strict_catalog=True`` 时，引用了目录里不存在的 banks / product_ids 会**整批拒绝**，
+    避免写入一条永远匹配不到任何人的活动。缺卡应先用 ``catalog_ensure`` 创建。
+    """
 
     if not isinstance(rows, list) or not rows:
         raise ValidationError("rows must be a non-empty list")
+
+    unknown_banks, unknown_products = _unknown_catalog_refs(repository, rows)
+    if strict_catalog and (unknown_banks or unknown_products):
+        return {
+            "ok": False,
+            "dry_run": dry_run,
+            "imported": 0,
+            "rejected": [],
+            "assigned_ids": [],
+            "unknown_issuers": unknown_banks,
+            "unknown_product_ids": unknown_products,
+            "message": (
+                "活动引用了目录中不存在的发卡行/卡产品；先用 catalog_search 查询，"
+                "再用 catalog_ensure 创建（dry_run 复核后落库），然后重新导入。"
+            ),
+        }
 
     prepared: list[dict[str, Any]] = []
     assigned: list[dict[str, int]] = []
@@ -92,35 +124,9 @@ def ingest_activity_rows(
         item.setdefault("group_id", str(item["id"]))
         prepared.append(item)
 
-    catalog_result: dict[str, Any] = {"issuers": [], "products": [], "errors": []}
-    for index, entry in enumerate(catalog or []):
-        if not isinstance(entry, dict):
-            catalog_result["errors"].append({"index": index, "error": "catalog item must be an object"})
-            continue
-        issuer = entry.get("issuer")
-        product = entry.get("product")
-        try:
-            if issuer:
-                if dry_run:
-                    catalog_result["issuers"].append({"planned": issuer})
-                else:
-                    created = catalog_service.upsert_issuer(issuer)
-                    catalog_result["issuers"].append({"code": created.code, "name": created.name})
-            if product:
-                if dry_run:
-                    catalog_result["products"].append({"planned": product})
-                else:
-                    created = catalog_service.upsert_card_product(product)
-                    catalog_result["products"].append(
-                        {"code": created.code, "display_name": created.display_name}
-                    )
-        except ValidationError as error:
-            catalog_result["errors"].append({"index": index, "error": str(error)})
-
-    unknown_products = _unknown_product_ids(repository, prepared)
     result = activity_service.import_activity_rows(prepared, dry_run=dry_run)
     return {
-        "ok": not result.rejected and not catalog_result["errors"],
+        "ok": not result.rejected,
         "dry_run": dry_run,
         "imported": result.imported,
         "rejected": [
@@ -132,9 +138,64 @@ def ingest_activity_rows(
             for item in result.rejected
         ],
         "assigned_ids": assigned,
-        "catalog": catalog_result,
+        "unknown_issuers": unknown_banks,
         "unknown_product_ids": unknown_products,
     }
+
+
+def search_catalog(
+    catalog_service: CardCatalogService,
+    query: str,
+    *,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """按 code/名称/别名搜发卡行与卡产品，供调用侧映射。"""
+
+    needle = (query or "").strip().lower()
+    if not needle:
+        raise ValidationError("query is required")
+    limit = max(1, min(int(limit), 100))
+    issuers = [
+        {"code": issuer.code, "name": issuer.name, "country_code": issuer.country_code}
+        for issuer in catalog_service.repository.list_issuers(include_inactive=True)
+        if needle in issuer.code.lower() or needle in (issuer.name or "").lower()
+    ][:limit]
+    products = catalog_service.list_card_products({"keyword": query, "page": 1, "page_size": limit})
+    return {"issuers": issuers, "products": products.get("items", []), "total_products": products.get("total", 0)}
+
+
+def ensure_catalog(
+    catalog_service: CardCatalogService,
+    *,
+    issuer: dict[str, Any] | None = None,
+    product: dict[str, Any] | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """创建/更新发卡行与卡产品；默认只预览。"""
+
+    if not issuer and not product:
+        raise ValidationError("issuer or product is required")
+    result: dict[str, Any] = {"ok": True, "dry_run": dry_run, "issuer": None, "product": None}
+    try:
+        if issuer:
+            if dry_run:
+                result["issuer"] = {"planned": issuer}
+            else:
+                created = catalog_service.upsert_issuer(issuer)
+                result["issuer"] = {"code": created.code, "name": created.name}
+        if product:
+            if dry_run:
+                result["product"] = {"planned": product}
+            else:
+                created = catalog_service.upsert_card_product(product)
+                result["product"] = {
+                    "code": created.code,
+                    "display_name": created.display_name,
+                    "issuer_code": created.issuer_code,
+                }
+    except ValidationError as error:
+        result.update({"ok": False, "error": str(error)})
+    return result
 
 
 def create_mcp_server(
@@ -150,28 +211,50 @@ def create_mcp_server(
     mcp = MCPServer("bonusradar-ops", instructions=MCP_INSTRUCTIONS)
 
     @mcp.tool()
-    def activity_ingest(
-        rows: list[dict],
-        catalog: list[dict] | None = None,
+    def catalog_search(query: str, limit: int = 20) -> dict:
+        """按 code / 名称 / 别名搜索发卡行与卡产品。"""
+
+        require_scope("catalog:read")
+        return search_catalog(catalog_service, query, limit=limit)
+
+    @mcp.tool()
+    def catalog_ensure(
+        issuer: dict | None = None,
+        product: dict | None = None,
         dry_run: bool = True,
     ) -> dict:
-        """校验并写入活动（可选同时补卡目录）。
+        """创建/更新发卡行与卡产品（默认 dry-run）。
+
+        issuer:  {"code": "psbc_cn", "name": "中国邮政储蓄银行", "country_code": "CN"}
+        product: {"code": "psbc_credit", "display_name": "邮储信用卡",
+                  "issuer_code": "psbc_cn", "network_code": "unionpay",
+                  "level_code": "platinum", "type_code": "credit"}
+        """
+
+        require_scope("catalog:write")
+        return ensure_catalog(catalog_service, issuer=issuer, product=product, dry_run=dry_run)
+
+    @mcp.tool()
+    def activity_ingest(
+        rows: list[dict],
+        dry_run: bool = True,
+        strict_catalog: bool = True,
+    ) -> dict:
+        """校验并写入活动。
 
         rows: 活动行数组，字段见契约；缺 id 时自动分配。
-        catalog: 可选，[{"issuer": {...}, "product": {...}}]，用于创建缺失的发卡行/卡产品。
         dry_run: 默认 True，只校验和预览；确认后再传 False 落库。
+        strict_catalog: 默认 True；banks/product_ids 不在目录里会整批拒绝，
+                        先用 catalog_search / catalog_ensure 补齐。
         """
 
         require_scope("activity:write")
-        if catalog:
-            require_scope("catalog:write")
         return ingest_activity_rows(
             activity_service,
-            catalog_service,
             repository,
             rows,
-            catalog=catalog,
             dry_run=dry_run,
+            strict_catalog=strict_catalog,
         )
 
     return mcp

@@ -122,7 +122,7 @@ if __name__ == "__main__":
     {
       "name": "pi-local",
       "token": "br_xxxxxxxx",
-      "scopes": ["activity:write", "catalog:write"],
+      "scopes": ["activity:write", "catalog:read", "catalog:write"],
       "enabled": true
     },
     {
@@ -140,21 +140,29 @@ if __name__ == "__main__":
   `enabled:false` / 无 scope 直接跳过；失败 401。
 - stdio 传输没有 HTTP 头，安全边界是启动它的进程，因此**不校验 token**；
   工具内 `require_scope()` 在 stdio 下直接放行。
-- 权限在工具内检查（`activity:write` / `catalog:write`），不在中间件解析 JSON-RPC body。
+- 权限在工具内检查（`activity:write` / `catalog:read` / `catalog:write`），
+  不在中间件解析 JSON-RPC body。
 - 以后要自建/IdP，换成 SDK 的 `TokenVerifier + AuthSettings` 即可，工具代码不动。
 
-## 4. 工具面（只有一个）
+## 4. 工具面（3 个）
+
+活动相关只有一个录入工具；卡目录单独两个工具，职责清晰：
 
 ```python
-activity_ingest(rows: list[dict], catalog: list[dict] | None = None, dry_run: bool = True) -> dict
+catalog_search(query: str, limit: int = 20) -> dict
+catalog_ensure(issuer: dict | None = None, product: dict | None = None, dry_run: bool = True) -> dict
+activity_ingest(rows: list[dict], dry_run: bool = True, strict_catalog: bool = True) -> dict
 ```
 
-- `rows`：活动行数组，字段见契约；缺 `id` 时自动分配（`MAX(id)+1`），`group_id` 默认 `str(id)`。
-- `catalog`：可选，`[{"issuer": {...}, "product": {...}}]`，同一次调用里补发卡行/卡产品；
-  复用 `CardCatalogService.upsert_issuer/upsert_card_product` 的校验。
-- `dry_run`：默认 `True`，只校验/预览，不落库；确认后调用方传 `False`。
-- 返回：`imported / rejected(id,title,errors) / assigned_ids / catalog / unknown_product_ids / ok`。
-- 不合格行照旧落 `activity_rejected`；未知卡产品只告警不拦截（可能同批 catalog 里刚创建）。
+- `catalog_search`：按 code / 名称 / 别名搜发卡行与卡产品，供调用侧映射。
+- `catalog_ensure`：创建/更新发卡行与卡产品；`product.issuer_code` 可指向同一次创建的 issuer；
+  `dry_run` 默认 True。
+- `activity_ingest`：
+  - `rows` 缺 `id` 自动分配（`MAX(id)+1`），`group_id` 默认 `str(id)`；
+  - `strict_catalog=True`（默认）：`banks` / `product_ids` 不在目录里会**整批拒绝**并返回
+    `unknown_issuers` / `unknown_product_ids`，避免写入永远匹配不到人的活动；
+  - `dry_run` 默认 True，确认后传 False；不合格行落 `activity_rejected`；
+  - `strict_catalog=False` 只用于历史/调试，会导入但返回未知 code 列表。
 
 刻意不提供：读活动列表、看 rejected、读微信库、任意 SQL、任意文件读取。
 这些由调用侧（Pi 脚本/本地只读工具）完成。
@@ -197,10 +205,12 @@ Pi / LLM 抽取（调用侧完成）
         │  地区用 GB/T 2260；卡 code 先用 /api/meta/card-catalog 或
         │  app/regions.py 对照，不确定就交给 catalog 参数补
         ▼
-MCP: activity_ingest(rows, catalog?, dry_run=True)
-        │  返回 rejected/errors、assigned_ids、unknown_product_ids
+MCP: catalog_search(银行/卡名) → 缺卡则 catalog_ensure(issuer/product, dry_run)
         ▼
-Pi 复核（可人工看一眼）→ activity_ingest(rows, catalog?, dry_run=False)
+MCP: activity_ingest(rows, dry_run=True)
+        │  strict_catalog 默认拒绝未知 bank/product，返回具体 code
+        ▼
+Pi 复核（可人工看一眼）→ activity_ingest(rows, dry_run=False)
         ▼
 索引 ≤30s 追平；需要时 python -m app.main dispatch-pushes
 ```
@@ -209,7 +219,7 @@ Pi 复核（可人工看一眼）→ activity_ingest(rows, catalog?, dry_run=Fal
 
 - 每条活动保留原文证据（群、消息 id、原句）在 `raw_json`，便于回溯；
 - 金额/频率不确定时宁可不填（走派生默认），不要瞎猜；
-- 地区必须用 GB/T 2260；卡产品先用目录搜索，缺的放进同一次 `catalog`；
+- 地区必须用 GB/T 2260；卡产品先 `catalog_search`，缺的用 `catalog_ensure` 创建；
 - 一次导入一批（10–50 条），失败行集中返回，避免逐条往返。
 
 ## 6. 安全与运维
@@ -228,7 +238,7 @@ Pi 复核（可人工看一眼）→ activity_ingest(rows, catalog?, dry_run=Fal
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| P1 | `app/mcp_server.py`（stdio）+ `activity_ingest` + 卡目录/自动 id + token 配置 + 测试 | ✅ |
+| P1 | `app/mcp_server.py`（stdio）+ `catalog_search/catalog_ensure/activity_ingest` + 自动 id + token 配置 + 测试 | ✅ |
 | P2 | HTTP 传输 + Bearer middleware（同一份 server，`--transport http`） | ✅ |
 | P3 | Pi/微信抽取提示词与脚本串联（不放进 MCP） | 下一步 |
 | P4 | 幂等 `source_ref`（可选，重复抽取时再加） | 待定 |
@@ -237,8 +247,8 @@ Pi 复核（可人工看一眼）→ activity_ingest(rows, catalog?, dry_run=Fal
 
 ## 8. 已确认的决策
 
-1. 活动相关只保留一个录入工具，清洗在调用侧。
+1. 活动相关只保留一个录入工具，清洗在调用侧；卡目录由 `catalog_search/catalog_ensure` 负责。
 2. token 用配置文件人工维护，暂不做自助创建/数据库表。
 3. 先 stdio；需要远程时 `--transport http` + Bearer token。
-4. 默认 `dry_run=True`，调用方确认后显式关闭。
+4. 默认 `dry_run=True`；活动引用的 bank/product 不存在时整批拒绝，不静默写入。
 5. `source_ref` 幂等键暂不加，重复抽取问题出现时再迁移。
