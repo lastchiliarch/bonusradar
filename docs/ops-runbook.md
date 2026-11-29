@@ -124,7 +124,6 @@ INSERT INTO wool_activities (
   title, summary, content, source_url, deep_link, landing_page_url,
   image_url, activity_type, event_type_code, issuer_bank_code, issuer_bank_name,
   reward_detail, estimated_value_amount,
-  claim_reminder_enabled, claim_delay_days, claim_release_time, claim_starts_at,
   participation_condition, participation_steps, risk_tip,
   value_score, urgency_level_code, tags,
   start_at, end_at,
@@ -134,7 +133,6 @@ INSERT INTO wool_activities (
   '汇丰 Pulse 消费返现', '刷卡满 1000 返 100', NULL, 'https://example.com/source', 'https://example.com/apply', NULL,
   'https://cdn.example.com/pulse.png', 'bank', 'cashback', 'hsbc_hk', '香港汇丰银行',
   '满 1000 返 100', 100.00,
-  1, 30, '10:30', '2026-02-01 02:30:00.000',
   '仅限 Pulse 卡', '报名后刷卡', '名额有限',
   4, 'soon', '返现',
   '2026-01-01 00:00:00.000', '2026-12-31 15:59:59.000',
@@ -155,9 +153,6 @@ VALUES
 
 COMMIT;
 ```
-
-`claim_*` 只在领奖提醒有用时填；`claim_starts_at` 一般等于 `start_at` + `claim_delay_days`
-（`claim_release_time` 是 HKT 的 `HH:MM`）。用不上就全留 `NULL` / `claim_reminder_enabled=0`。
 
 图片两种写法：`image_url` 直接放外链；或者把文件放进 `storage/` 并在 `file_assets` 里建一条记录，
 再把 `image_asset_id` 填到活动上（这种情况下 `image_url` 可以留空，接口会返回签名预览链接）。
@@ -386,7 +381,7 @@ SET activity_submission_permission = 'submit_only', updated_at = UTC_TIMESTAMP(3
 WHERE username = 'alice';
 ```
 
-## 8. 推送 / 领奖提醒（独立任务，和绑卡/投稿请求完全解耦）
+## 8. 推送（独立任务，和绑卡/投稿请求完全解耦）
 
 绑卡、投稿接口只写库，不发任何邮件。推送是离线任务，想发就手动跑（也可挂 cron）：
 
@@ -400,9 +395,6 @@ WHERE username = 'alice';
 
 # 不给全量用户发，只补某个人
 .venv/bin/python -m app.main dispatch-pushes --user-id user_abc
-
-# 领奖提醒（到点的活动，目前只覆盖旧表活动）
-.venv/bin/python -m app.main dispatch-claims
 ```
 
 `--source` 的三档与公共页一致：

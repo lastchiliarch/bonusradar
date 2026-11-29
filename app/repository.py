@@ -146,15 +146,6 @@ class ActivityRepository(ABC):
     ) -> None:
         raise NotImplementedError
 
-    @abstractmethod
-    def list_index_claim_dispatches(self, user_id: str) -> set[int]:
-        raise NotImplementedError
-
-    @abstractmethod
-    def record_index_claim_dispatch(
-        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
-    ) -> None:
-        raise NotImplementedError
 
     @abstractmethod
     def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
@@ -174,18 +165,6 @@ class ActivityRepository(ABC):
 
     @abstractmethod
     def record_push_dispatch(
-        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
-    ) -> None:
-        raise NotImplementedError
-
-    @abstractmethod
-    def list_claim_targets(
-        self, current_time: datetime, activity_id: int | None, user_id: str | None
-    ) -> list[dict[str, Any]]:
-        raise NotImplementedError
-
-    @abstractmethod
-    def record_claim_dispatch(
         self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
     ) -> None:
         raise NotImplementedError

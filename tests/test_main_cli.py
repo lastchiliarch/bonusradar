@@ -26,12 +26,6 @@ class MainCliTest(unittest.TestCase):
         self.assertEqual(12, args.activity_id)
         self.assertIsNone(args.user_id)
 
-    def test_parse_args_supports_dispatch_claims(self) -> None:
-        args = parse_args(["dispatch-claims", "--user-id", "user_1", "--backend", "memory"])
-        self.assertEqual("dispatch-claims", args.command)
-        self.assertEqual("user_1", args.user_id)
-        self.assertEqual("memory", args.backend)
-
     def test_memory_backend_builds_memory_repository(self) -> None:
         repository = create_repository("memory")
         self.assertIsInstance(repository, MemoryRepository)

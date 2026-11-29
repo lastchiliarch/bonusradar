@@ -31,7 +31,7 @@ wool_activities(... , issuer_bank_code, ...)   -- 不含任何卡维度字段
 activity_cards(activity_id FK, product_code FK, PRIMARY KEY(activity_id, product_code))
 ```
 
-辅助表：`wool_activity_status_logs`、`activity_push_dispatches`、`activity_claim_dispatches`、`file_assets`，以及账号/鉴权/邮件相关表。完整 DDL 见 `docs/mysql-schema.sql`（源码在 `app/mysql_schema.py`）。
+辅助表：`wool_activity_status_logs`、`activity_push_dispatches`、`file_assets`，以及账号/鉴权/邮件相关表。完整 DDL 见 `docs/mysql-schema.sql`（源码在 `app/mysql_schema.py`）。
 
 ## 3. 匹配
 
@@ -47,7 +47,7 @@ ORDER BY a.end_at ASC, a.value_score DESC;
 ```
 
 - 活动必须绑定至少一张卡，否则无法匹配任何人（创建时校验）。
-- 推送幂等由 `activity_push_dispatches(activity_id, user_id)` 主键保证；领奖提醒同理走 `activity_claim_dispatches`。
+- 推送幂等由 `activity_push_dispatches(activity_id, user_id)` 主键保证（新表用 `activity_index_push_dispatches`）。
 
 ## 4. 枚举约束
 

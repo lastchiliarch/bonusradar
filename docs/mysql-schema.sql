@@ -78,12 +78,6 @@ CREATE TABLE IF NOT EXISTS `wool_activities` (
   `region_code` VARCHAR(32) DEFAULT NULL,
   `reward_detail` TEXT DEFAULT NULL,
   `estimated_value_amount` DECIMAL(12,2) DEFAULT NULL,
-  `claim_reminder_enabled` TINYINT NOT NULL DEFAULT 0,
-  `claim_delay_days` INT DEFAULT NULL,
-  `claim_release_time` VARCHAR(8) DEFAULT NULL,
-  `claim_notify_at` DATETIME(3) DEFAULT NULL,
-  `claim_starts_at` DATETIME(3) DEFAULT NULL,
-  `claim_note` TEXT DEFAULT NULL,
   `participation_condition` TEXT DEFAULT NULL,
   `participation_steps` TEXT DEFAULT NULL,
   `risk_tip` TEXT DEFAULT NULL,
@@ -140,15 +134,6 @@ CREATE TABLE IF NOT EXISTS `activity_push_dispatches` (
   KEY `idx_push_dispatches_user` (`user_id`, `sent_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `activity_claim_dispatches` (
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `user_id` VARCHAR(64) NOT NULL,
-  `email_log_id` BIGINT UNSIGNED DEFAULT NULL,
-  `sent_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`activity_id`, `user_id`),
-  KEY `idx_claim_dispatches_user` (`user_id`, `sent_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `activity_id` BIGINT UNSIGNED NOT NULL,
   `user_id` VARCHAR(64) NOT NULL,
@@ -156,15 +141,6 @@ CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `sent_at` DATETIME(3) NOT NULL,
   PRIMARY KEY (`activity_id`, `user_id`),
   KEY `idx_index_push_user` (`user_id`, `sent_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `activity_index_claim_dispatches` (
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `user_id` VARCHAR(64) NOT NULL,
-  `email_log_id` BIGINT UNSIGNED DEFAULT NULL,
-  `sent_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`activity_id`, `user_id`),
-  KEY `idx_index_claim_user` (`user_id`, `sent_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `file_assets` (

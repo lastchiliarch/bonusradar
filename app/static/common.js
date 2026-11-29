@@ -235,14 +235,6 @@ function normalizeActivityPayload(formData) {
       normalized[key] = Number(value);
       return;
     }
-    if (key === "claim_delay_days") {
-      normalized[key] = Number(value);
-      return;
-    }
-    if (key === "claim_reminder_enabled") {
-      normalized[key] = value === "on" || value === "true";
-      return;
-    }
     normalized[key] = value.trim();
   });
   return normalized;

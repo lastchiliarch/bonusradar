@@ -68,11 +68,9 @@ class MemoryRepository(
         self.activity_rows: dict[int, dict[str, Any]] = {}
         self.activity_rejected_rows: list[dict[str, Any]] = []
         self.index_push_dispatches: set[tuple[int, str]] = set()
-        self.index_claim_dispatches: set[tuple[int, str]] = set()
         self.activity_cards: dict[int, list[str]] = {}
         self.activity_status_logs: list[dict[str, Any]] = []
         self.push_dispatches: set[tuple[int, str]] = set()
-        self.claim_dispatches: set[tuple[int, str]] = set()
         self.file_assets: dict[int, FileAsset] = {}
 
         self.issuers: dict[str, Issuer] = {}
@@ -308,14 +306,6 @@ class MemoryRepository(
     ) -> None:
         self.index_push_dispatches.add((int(activity_id), user_id))
 
-    def list_index_claim_dispatches(self, user_id: str) -> set[int]:
-        return {activity_id for activity_id, uid in self.index_claim_dispatches if uid == user_id}
-
-    def record_index_claim_dispatch(
-        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
-    ) -> None:
-        self.index_claim_dispatches.add((int(activity_id), user_id))
-
     def insert_activity_rejected(
         self,
         *,
@@ -390,39 +380,6 @@ class MemoryRepository(
         self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
     ) -> None:
         self.push_dispatches.add((activity_id, user_id))
-
-    def list_claim_targets(
-        self, current_time: datetime, activity_id: int | None, user_id: str | None
-    ) -> list[dict[str, Any]]:
-        targets: list[dict[str, Any]] = []
-        for row in self.activities.values():
-            if row["claim_reminder_enabled"] != 1 or row["claim_starts_at"] is None:
-                continue
-            if row["claim_starts_at"] > current_time:
-                continue
-            if row["lifecycle_status"] not in (int(LifecycleStatus.ONLINE), int(LifecycleStatus.OFFLINE)):
-                continue
-            if activity_id is not None and row["id"] != activity_id:
-                continue
-            codes = set(self.activity_cards.get(row["id"], []))
-            if not codes:
-                continue
-            for card in self.user_cards.values():
-                if card["deleted_at"] is not None or card["product_code"] not in codes:
-                    continue
-                if user_id is not None and card["user_id"] != user_id:
-                    continue
-                if (row["id"], card["user_id"]) in self.claim_dispatches:
-                    continue
-                target = {"activity_id": row["id"], "user_id": card["user_id"]}
-                if target not in targets:
-                    targets.append(target)
-        return targets
-
-    def record_claim_dispatch(
-        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
-    ) -> None:
-        self.claim_dispatches.add((activity_id, user_id))
 
     def create_file_asset(
         self,

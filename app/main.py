@@ -63,13 +63,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="auto = 新表有数据走新表（索引匹配），否则走旧表（卡交集）",
     )
 
-    claim_parser = subparsers.add_parser(
-        "dispatch-claims", help="给到了领奖时间的活动发领奖提醒（幂等，可挂 cron）"
-    )
-    claim_parser.add_argument("--activity-id", type=int, default=None)
-    claim_parser.add_argument("--user-id", default=None)
-    claim_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
-
     parser.set_defaults(command="serve", host="127.0.0.1", port=8000, backend=None)
     return parser.parse_args(argv)
 
@@ -133,23 +126,18 @@ def main() -> None:
         )
         return
 
-    if args.command in {"dispatch-pushes", "dispatch-claims"}:
+    if args.command == "dispatch-pushes":
         services = build_services(repository)
         user_card_service = services["user_card_service"]
-        if args.command == "dispatch-pushes":
-            source = getattr(args, "source", "auto")
-            if source == "auto":
-                source = services["service"].public_activity_source()
-            if source == "activity":
-                result = user_card_service.dispatch_index_push_notifications(
-                    activity_id=args.activity_id, user_id=args.user_id
-                )
-            else:
-                result = user_card_service.dispatch_push_notifications(
-                    activity_id=args.activity_id, user_id=args.user_id
-                )
+        source = getattr(args, "source", "auto")
+        if source == "auto":
+            source = services["service"].public_activity_source()
+        if source == "activity":
+            result = user_card_service.dispatch_index_push_notifications(
+                activity_id=args.activity_id, user_id=args.user_id
+            )
         else:
-            result = user_card_service.dispatch_claim_reminders(
+            result = user_card_service.dispatch_push_notifications(
                 activity_id=args.activity_id, user_id=args.user_id
             )
         print(f"dispatched={result.dispatched} skipped={result.skipped} failed={result.failed}")

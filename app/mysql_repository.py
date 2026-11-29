@@ -44,6 +44,7 @@ from .mysql_schema import (
     MYSQL_COLUMN_MIGRATIONS,
     MYSQL_COLUMN_RENAMES,
     MYSQL_SCHEMA_SQL,
+    MYSQL_TABLE_DROPS,
 )
 from .repository import (
     AccountRepository,
@@ -58,8 +59,7 @@ ACTIVITY_COLUMNS = """
   id, title, summary, content, source_url, deep_link, landing_page_url, image_url, image_asset_id,
   activity_type, event_type_code, issuer_bank_code, issuer_bank_name, country_code, region_code,
   card_network_code, card_type_restriction, card_level_requirement, source_type,
-  reward_detail, estimated_value_amount, claim_reminder_enabled, claim_delay_days, claim_release_time,
-  claim_notify_at, claim_starts_at, claim_note, participation_condition, participation_steps, risk_tip,
+  reward_detail, estimated_value_amount, participation_condition, participation_steps, risk_tip,
   value_score, urgency_level_code, tags, submission_source, start_at, end_at, lifecycle_status,
   verification_status, review_note, created_by, reviewed_by, published_at, offline_at, deleted_at,
   created_at, updated_at
@@ -69,8 +69,7 @@ ACTIVITY_INSERT_COLUMNS = """
   title, summary, content, source_url, deep_link, landing_page_url, image_url, image_asset_id,
   activity_type, event_type_code, issuer_bank_code, issuer_bank_name, country_code, region_code,
   card_network_code, card_type_restriction, card_level_requirement, source_type,
-  reward_detail, estimated_value_amount, claim_reminder_enabled, claim_delay_days, claim_release_time,
-  claim_notify_at, claim_starts_at, claim_note, participation_condition, participation_steps, risk_tip,
+  reward_detail, estimated_value_amount, participation_condition, participation_steps, risk_tip,
   value_score, urgency_level_code, tags, submission_source, start_at, end_at, lifecycle_status,
   verification_status, review_note, created_by, reviewed_by, published_at, offline_at, deleted_at,
   created_at, updated_at
@@ -246,6 +245,10 @@ class MySQLRepository(
         for table, column in MYSQL_COLUMN_DROPS:
             if column in table_columns(table):
                 drop(table, column)
+
+        # 已整体移除的功能表（领奖提醒）：老库里的残留表直接清掉
+        for table in MYSQL_TABLE_DROPS:
+            cursor.execute(f"DROP TABLE IF EXISTS `{table}`")
 
     # ------------------------------------------------------------------
     # activities
@@ -543,25 +546,6 @@ class MySQLRepository(
         )
         self._commit()
 
-    def list_index_claim_dispatches(self, user_id: str) -> set[int]:
-        rows = self._fetch_all(
-            "SELECT activity_id FROM activity_index_claim_dispatches WHERE user_id = %s", (user_id,)
-        )
-        return {int(row["activity_id"]) for row in rows}
-
-    def record_index_claim_dispatch(
-        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
-    ) -> None:
-        self._execute(
-            """
-            INSERT INTO activity_index_claim_dispatches (activity_id, user_id, email_log_id, sent_at)
-            VALUES (%s, %s, %s, %s)
-            ON DUPLICATE KEY UPDATE sent_at = VALUES(sent_at), email_log_id = VALUES(email_log_id)
-            """,
-            (activity_id, user_id, email_log_id, sent_at),
-        )
-        self._commit()
-
     def insert_activity_rejected(
         self,
         *,
@@ -636,49 +620,6 @@ class MySQLRepository(
         self._execute(
             """
             INSERT INTO activity_push_dispatches (activity_id, user_id, email_log_id, sent_at)
-            VALUES (%s, %s, %s, %s)
-            ON DUPLICATE KEY UPDATE sent_at = VALUES(sent_at), email_log_id = VALUES(email_log_id)
-            """,
-            (activity_id, user_id, email_log_id, sent_at),
-        )
-        self._commit()
-
-    def list_claim_targets(
-        self, current_time: datetime, activity_id: int | None, user_id: str | None
-    ) -> list[dict[str, Any]]:
-        where = [
-            "a.claim_reminder_enabled = 1",
-            "a.claim_starts_at IS NOT NULL",
-            "a.claim_starts_at <= %s",
-            "a.lifecycle_status IN (%s, %s)",
-            "d.activity_id IS NULL",
-        ]
-        values: list[Any] = [current_time, int(LifecycleStatus.ONLINE), int(LifecycleStatus.OFFLINE)]
-        if activity_id is not None:
-            where.append("a.id = %s")
-            values.append(activity_id)
-        if user_id is not None:
-            where.append("uc.user_id = %s")
-            values.append(user_id)
-        rows = self._fetch_all(
-            f"""
-            SELECT DISTINCT a.id AS activity_id, uc.user_id AS user_id
-            FROM wool_activities a
-            JOIN activity_cards ac ON ac.activity_id = a.id
-            JOIN user_cards uc ON uc.product_code = ac.product_code AND uc.deleted_at IS NULL
-            LEFT JOIN activity_claim_dispatches d ON d.activity_id = a.id AND d.user_id = uc.user_id
-            WHERE {' AND '.join(where)}
-            """,
-            values,
-        )
-        return rows
-
-    def record_claim_dispatch(
-        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
-    ) -> None:
-        self._execute(
-            """
-            INSERT INTO activity_claim_dispatches (activity_id, user_id, email_log_id, sent_at)
             VALUES (%s, %s, %s, %s)
             ON DUPLICATE KEY UPDATE sent_at = VALUES(sent_at), email_log_id = VALUES(email_log_id)
             """,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 import base64
 import hashlib
 import hmac
@@ -549,8 +549,6 @@ class ActivityService:
             card_codes = existing.card_codes
         card_codes = self._validate_card_codes(card_codes)
 
-        claim_fields = self._build_claim_reminder_fields(payload, existing, start_at)
-
         return {
             "title": title,
             "summary": pick("summary"),
@@ -572,12 +570,6 @@ class ActivityService:
             "source_type": source_type,
             "reward_detail": pick("reward_detail"),
             "estimated_value_amount": estimated_value_amount,
-            "claim_reminder_enabled": claim_fields["claim_reminder_enabled"],
-            "claim_delay_days": claim_fields["claim_delay_days"],
-            "claim_release_time": claim_fields["claim_release_time"],
-            "claim_notify_at": claim_fields["claim_notify_at"],
-            "claim_starts_at": claim_fields["claim_starts_at"],
-            "claim_note": claim_fields["claim_note"],
             "participation_condition": pick("participation_condition"),
             "participation_steps": pick("participation_steps"),
             "risk_tip": pick("risk_tip"),
@@ -615,62 +607,6 @@ class ActivityService:
         if unknown:
             raise ValidationError(f"unknown card product codes: {', '.join(unknown)}")
         return codes
-
-    def _build_claim_reminder_fields(
-        self, payload: dict, existing: Activity | None, start_at: datetime | None
-    ) -> dict[str, Any]:
-        enabled = payload.get("claim_reminder_enabled", existing.claim_reminder_enabled if existing else 0)
-        enabled_flag = self._coerce_bool_flag(enabled)
-        if not enabled_flag:
-            return {
-                "claim_reminder_enabled": 0,
-                "claim_delay_days": None,
-                "claim_release_time": None,
-                "claim_notify_at": None,
-                "claim_starts_at": None,
-                "claim_note": None,
-            }
-        delay_days = payload.get("claim_delay_days", existing.claim_delay_days if existing else None)
-        if delay_days is None:
-            raise ValidationError("claim_delay_days is required when claim_reminder_enabled is set")
-        delay_days = self._coerce_positive_int(delay_days, "claim_delay_days", default=1, upper_bound=365)
-        release_time = payload.get("claim_release_time", existing.claim_release_time if existing else None)
-        if release_time is None:
-            raise ValidationError("claim_release_time is required when claim_reminder_enabled is set")
-        release_time = self._validate_claim_release_time(str(release_time))
-        if start_at is None:
-            raise ValidationError("start_at is required when claim_reminder_enabled is set")
-        hour, minute = [int(part) for part in release_time.split(":", 1)]
-        claim_starts_at = (start_at + timedelta(days=delay_days)).replace(
-            hour=hour, minute=minute, second=0, microsecond=0
-        )
-        claim_notify_at = claim_starts_at - timedelta(minutes=5)
-        claim_note = payload.get("claim_note", existing.claim_note if existing else None)
-        return {
-            "claim_reminder_enabled": 1,
-            "claim_delay_days": delay_days,
-            "claim_release_time": release_time,
-            "claim_notify_at": claim_notify_at,
-            "claim_starts_at": claim_starts_at,
-            "claim_note": claim_note.strip() if isinstance(claim_note, str) and claim_note.strip() else None,
-        }
-
-    @staticmethod
-    def _validate_claim_release_time(value: str) -> str:
-        normalized = value.strip()
-        if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", normalized):
-            raise ValidationError("claim_release_time format is invalid")
-        return normalized
-
-    @staticmethod
-    def _coerce_bool_flag(value: Any) -> bool:
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, int):
-            return value == 1
-        if isinstance(value, str):
-            return value.strip().lower() in {"1", "true", "yes", "on"}
-        return False
 
     @staticmethod
     def _coerce_positive_int(raw_value: Any, field_name: str, *, default: int, upper_bound: int | None = None) -> int:
@@ -1169,55 +1105,6 @@ class UserCardService:
             lines.append(detail)
         lines.append(f"详情：{base_url}/activities/{item['activity_id']}" if base_url else f"详情：/activities/{item['activity_id']}")
         return "\n".join(lines).strip()
-
-    def dispatch_claim_reminders(
-        self,
-        *,
-        current_time: datetime | None = None,
-        activity_id: int | None = None,
-        user_id: str | None = None,
-    ) -> PushDispatchResult:
-        if self.account_service is None:
-            raise ValidationError("account service is not configured")
-        if self.activity_repository is None:
-            raise ValidationError("activity repository is not configured")
-        now = current_time or utc_now()
-        targets = self.activity_repository.list_claim_targets(now, activity_id, user_id)
-        dispatched = 0
-        skipped = 0
-        failed = 0
-        for target in targets:
-            target_user_id = target["user_id"]
-            target_activity_id = target["activity_id"]
-            try:
-                account = self.account_service.get_profile(target_user_id)
-                if account.push_email_enabled != 1:
-                    skipped += 1
-                    continue
-                activity = self.activity_repository.get_activity(target_activity_id)
-                if activity is None or activity.claim_reminder_enabled != 1 or activity.claim_starts_at is None:
-                    skipped += 1
-                    continue
-                cards = self.repository.list_all_user_cards(target_user_id)
-                matched = [card for card in cards if card.product_code in activity.card_codes]
-                if not matched:
-                    skipped += 1
-                    continue
-                card_names = "、".join(card.alias or card.product_name or card.product_code for card in matched)
-                note = activity.claim_note or activity.reward_detail or "请按时进入活动页领奖"
-                subject = f"Bonusraders 领奖提醒：{activity.title}"
-                text = (
-                    f"{account.email}，你持有的 {card_names} 命中的活动即将开放领奖：\n\n"
-                    f"{activity.title}\n领奖开始：{to_beijing_text(activity.claim_starts_at)}\n{note}"
-                )
-                email_log_id = self._send_email(account.email, "activity_claim_reminder", subject, text)
-                self.activity_repository.record_claim_dispatch(
-                    target_activity_id, target_user_id, email_log_id, utc_now()
-                )
-                dispatched += 1
-            except Exception:
-                failed += 1
-        return PushDispatchResult(dispatched=dispatched, skipped=skipped, failed=failed)
 
     # ------------------------------------------------------------------
     # helpers

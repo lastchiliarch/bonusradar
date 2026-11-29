@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import unittest
-from datetime import timedelta
 
 from app.models import UpdateAccountCommand
 from tests.support import HarnessTestCase
@@ -82,31 +81,6 @@ class MatchingFlowTest(HarnessTestCase):
         self.assertEqual(0, result.dispatched)
         self.assertEqual(1, result.skipped)
         self.assertEqual([], self.h.email_sender.activity_messages)
-
-    def test_claim_reminders_use_claim_starts_at(self) -> None:
-        self.h.bind_card(self.user_id, "hsbc_hk_pulse")
-        activity = self.h.activity_service.create_activity(
-            self.h.create_activity_payload(
-                claim_reminder_enabled=True,
-                claim_delay_days=30,
-                claim_release_time="10:00",
-                start_at="2026-01-01T00:00:00Z",
-            )
-        )
-        self.h.activity_service.review_activity(
-            activity.id, {"reviewed_by": "ops", "review_note": "ok", "is_valid": True}
-        )
-        self.h.activity_service.publish_activity(activity.id, "ops")
-
-        before = self.h.user_card_service.dispatch_claim_reminders(
-            current_time=activity.claim_starts_at - timedelta(minutes=1)
-        )
-        self.assertEqual(0, before.dispatched)
-
-        after = self.h.user_card_service.dispatch_claim_reminders(current_time=activity.claim_starts_at)
-        self.assertEqual(1, after.dispatched)
-        again = self.h.user_card_service.dispatch_claim_reminders(current_time=activity.claim_starts_at)
-        self.assertEqual(0, again.dispatched)
 
     def test_notify_endpoint_sends_one_digest_email(self) -> None:
         self.h.bind_card(self.user_id, "hsbc_hk_pulse")

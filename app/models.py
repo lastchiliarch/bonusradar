@@ -240,12 +240,6 @@ class Activity:
     source_type: str | None
     reward_detail: str | None
     estimated_value_amount: float | None
-    claim_reminder_enabled: int
-    claim_delay_days: int | None
-    claim_release_time: str | None
-    claim_notify_at: datetime | None
-    claim_starts_at: datetime | None
-    claim_note: str | None
     participation_condition: str | None
     participation_steps: str | None
     risk_tip: str | None
@@ -339,12 +333,6 @@ class CreateActivityCommand:
     source_type: str | None
     reward_detail: str | None
     estimated_value_amount: float | None
-    claim_reminder_enabled: int
-    claim_delay_days: int | None
-    claim_release_time: str | None
-    claim_notify_at: datetime | None
-    claim_starts_at: datetime | None
-    claim_note: str | None
     participation_condition: str | None
     participation_steps: str | None
     risk_tip: str | None
@@ -380,12 +368,6 @@ class UpdateActivityCommand:
     source_type: str | None = None
     reward_detail: str | None = None
     estimated_value_amount: float | None = None
-    claim_reminder_enabled: int | None = None
-    claim_delay_days: int | None = None
-    claim_release_time: str | None = None
-    claim_notify_at: datetime | None = None
-    claim_starts_at: datetime | None = None
-    claim_note: str | None = None
     participation_condition: str | None = None
     participation_steps: str | None = None
     risk_tip: str | None = None

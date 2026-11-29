@@ -89,12 +89,6 @@ CREATE TABLE IF NOT EXISTS `wool_activities` (
   `source_type` VARCHAR(64) DEFAULT NULL,
   `reward_detail` TEXT DEFAULT NULL,
   `estimated_value_amount` DECIMAL(12,2) DEFAULT NULL,
-  `claim_reminder_enabled` TINYINT NOT NULL DEFAULT 0,
-  `claim_delay_days` INT DEFAULT NULL,
-  `claim_release_time` VARCHAR(8) DEFAULT NULL,
-  `claim_notify_at` DATETIME(3) DEFAULT NULL,
-  `claim_starts_at` DATETIME(3) DEFAULT NULL,
-  `claim_note` TEXT DEFAULT NULL,
   `participation_condition` TEXT DEFAULT NULL,
   `participation_steps` TEXT DEFAULT NULL,
   `risk_tip` TEXT DEFAULT NULL,
@@ -151,15 +145,6 @@ CREATE TABLE IF NOT EXISTS `activity_push_dispatches` (
   KEY `idx_push_dispatches_user` (`user_id`, `sent_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `activity_claim_dispatches` (
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `user_id` VARCHAR(64) NOT NULL,
-  `email_log_id` BIGINT UNSIGNED DEFAULT NULL,
-  `sent_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`activity_id`, `user_id`),
-  KEY `idx_claim_dispatches_user` (`user_id`, `sent_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `activity_id` BIGINT UNSIGNED NOT NULL,
   `user_id` VARCHAR(64) NOT NULL,
@@ -167,15 +152,6 @@ CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `sent_at` DATETIME(3) NOT NULL,
   PRIMARY KEY (`activity_id`, `user_id`),
   KEY `idx_index_push_user` (`user_id`, `sent_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `activity_index_claim_dispatches` (
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `user_id` VARCHAR(64) NOT NULL,
-  `email_log_id` BIGINT UNSIGNED DEFAULT NULL,
-  `sent_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`activity_id`, `user_id`),
-  KEY `idx_index_claim_user` (`user_id`, `sent_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `file_assets` (
@@ -445,7 +421,20 @@ MYSQL_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
 )
 
 MYSQL_COLUMN_DROPS: tuple[tuple[str, str], ...] = (
-    # (table, column) —— 已废弃的用户态字段
+    # (table, column) —— 已废弃的字段
     ("user_cards", "is_primary"),
     ("user_cards", "opened_at"),
+    # 领奖提醒功能已整体移除
+    ("wool_activities", "claim_reminder_enabled"),
+    ("wool_activities", "claim_delay_days"),
+    ("wool_activities", "claim_release_time"),
+    ("wool_activities", "claim_notify_at"),
+    ("wool_activities", "claim_starts_at"),
+    ("wool_activities", "claim_note"),
+)
+
+MYSQL_TABLE_DROPS: tuple[str, ...] = (
+    # 领奖提醒功能已整体移除，残留的去重表一并清掉
+    "activity_claim_dispatches",
+    "activity_index_claim_dispatches",
 )

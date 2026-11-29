@@ -64,14 +64,13 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 
 ## 推送（独立任务）
 
-绑卡、投稿这些用户操作只写库，不发邮件。命中推送和领奖提醒是离线任务，按需手动跑或挂 cron：
+绑卡、投稿这些用户操作只写库，不发邮件。命中推送是离线任务，按需手动跑或挂 cron：
 
 ```bash
 .venv/bin/python -m app.main dispatch-pushes --activity-id 123   # 上线活动后推给命中用户
-.venv/bin/python -m app.main dispatch-claims                     # 到点领奖提醒
 ```
 
-两条命令都幂等（`activity_push_dispatches` / `activity_claim_dispatches` 挡重复），
+命令幂等（`activity_push_dispatches` / `activity_index_push_dispatches` 挡重复），
 明细见 `docs/ops-runbook.md` 第 8 节。
 
 ## 主要接口

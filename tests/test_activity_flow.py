@@ -78,19 +78,6 @@ class ActivityFlowTest(HarnessTestCase):
         deleted = self.h.activity_service.delete_activity(online.id, "ops", "duplicate")
         self.assertEqual(LifecycleStatus.DELETED, deleted.lifecycle_status)
 
-    def test_claim_reminder_fields_are_computed(self) -> None:
-        payload = self.h.create_activity_payload(
-            claim_reminder_enabled=True,
-            claim_delay_days=30,
-            claim_release_time="10:30",
-            start_at="2026-01-01T00:00:00Z",
-        )
-        activity = self.h.activity_service.create_activity(payload)
-        self.assertEqual(1, activity.claim_reminder_enabled)
-        self.assertEqual("10:30", activity.claim_release_time)
-        self.assertEqual(2026, activity.claim_starts_at.year)
-        self.assertEqual(30, activity.claim_delay_days)
-
     def test_user_submission_requires_review(self) -> None:
         user_id = self.h.create_account().user_uid
         activity = self.h.activity_service.submit_user_activity(
