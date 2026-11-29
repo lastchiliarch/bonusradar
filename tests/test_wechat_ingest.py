@@ -86,6 +86,7 @@ class WechatActivityPipelineTest(unittest.TestCase):
                     "--llm-key", "test-key",
                     "--skill-env", "/nonexistent",
                     "--output", str(self.output),
+                    "--ambiguous-log", str(Path(self.tmp.name) / "ambiguous.jsonl"),
                     *extra,
                 ]
             )
@@ -212,8 +213,15 @@ class WechatActivityPipelineTest(unittest.TestCase):
             ensure_ascii=False,
         )
         code, report = self.run_pipeline(llm=llm)
-        self.assertEqual(1, code)
-        self.assertTrue(any("多个候选" in item.get("error", "") for item in report["errors"]))
+        self.assertEqual(0, code)
+        self.assertEqual(2, len(report["ambiguous"]), "两个群各一条歧义")
+        record = report["ambiguous"][0]
+        self.assertEqual("banks", record["field"])
+        self.assertEqual(("hsbc_cn", "hsbc_hk"), tuple(record["candidates"]))
+        self.assertEqual(0, report["ingest"]["imported"])
+        log_file = Path(self.tmp.name) / "ambiguous.jsonl"
+        self.assertTrue(log_file.exists())
+        self.assertEqual(2, len(log_file.read_text(encoding="utf-8").splitlines()))
 
     def test_no_auto_cards_leaves_unknown_code(self) -> None:
         llm = json.dumps(

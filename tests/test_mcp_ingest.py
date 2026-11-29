@@ -163,6 +163,15 @@ class McpIngestTest(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("already exists", result["error"])
 
+    def test_catalog_create_rejects_same_name_with_other_code(self) -> None:
+        result = create_catalog(
+            self.h.catalog_service,
+            issuer={"code": "ccb", "name": "建设银行", "country_code": "CN"},
+            dry_run=False,
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("same name/country exists", result["error"])
+
     def test_catalog_update_merges_partial_fields(self) -> None:
         created = create_catalog(
             self.h.catalog_service,

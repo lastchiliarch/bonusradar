@@ -257,6 +257,9 @@ python scripts/wechat_activity_ingest.py \
   --since 2026-11-21 --until 2026-11-28 --commit
 ```
 
+- **发卡行 code**：以英文缩写为准（`ccb` / `icbc` / `abc`）；国家放在独立的
+  `country_code`（`CN` / `HK` / `US`），不要写进 code。历史 code（`ccb_cn` 等）仍兼容，
+  resolver 会把 `ccb` 映射到已有 `ccb_cn`；新建时优先用英文缩写。
 - **读取**：复用 `~/.agents/skills/wechat-summary/scripts/wechat_reader.py`，只读、Keychain 取密钥；
   `--account` 默认取 skill `.env` 的 `WECHAT_ACCOUNT`。
 - **模型**：`LLM_END_POINT` / `LLM_SECRET_KEY` / `LLM_MODEL`，优先参数，其次环境变量，
@@ -272,7 +275,10 @@ python scripts/wechat_activity_ingest.py \
 - **创建规则**：新卡的 code 为 `<issuer>_auto_<hash>`，alias/display_name 保留中文名；
   卡组织/卡种/等级从活动行的 networks/card_types/min_level_weight 推导
   （等级必须符合卡组织联动表）。dry-run 只输出 `catalog_plan`，`--commit` 才落库。
-- **歧义不猜**：如「汇丰」同时匹配汇丰中国/香港，脚本会报错要求补 countries 或写全名。
+- **歧义不猜**：如「汇丰」同时匹配汇丰中国/香港，该行会被**跳过**，并追加一行到
+  `log/ambiguous-catalog.jsonl`（`--ambiguous-log` 可改路径）：
+  `{group,title,field,value,candidates,source_message_ids,evidence}`；其它行继续入库，
+  管理员可定时处理该文件后重跑。
 
 ## 6. 安全与运维
 

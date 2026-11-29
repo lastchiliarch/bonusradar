@@ -33,6 +33,11 @@ class CatalogResolverTest(unittest.TestCase):
         self.assertEqual("icbc_cn", resolve_bank("中国工商银行", self.issuers).code)
         self.assertEqual("psbc_cn", resolve_bank("邮储", self.issuers).code)
 
+    def test_english_bank_code(self) -> None:
+        self.assertEqual("ccb_cn", resolve_bank("ccb", self.issuers).code)
+        self.assertEqual("ccb_cn", resolve_bank("CCB", self.issuers).code)
+        self.assertEqual("ccb", auto_issuer_code("建行"))
+
     def test_ambiguous_bank_uses_country(self) -> None:
         hk = resolve_bank("汇丰", self.issuers, countries=["HK"])
         self.assertEqual("hsbc_hk", hk.code)

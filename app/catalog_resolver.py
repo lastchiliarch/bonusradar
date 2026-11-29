@@ -54,8 +54,42 @@ BANK_ALIASES: dict[str, str] = {
     "运通香港": "amex_hk", "美国运通香港": "amex_hk",
 }
 
+#: 中文简称 -> 英文银行 code（不带国家后缀）；新建发卡行时优先用它
+ENGLISH_BANK_CODES: dict[str, str] = {
+    "工行": "icbc", "工商": "icbc", "工商银行": "icbc", "中国工商银行": "icbc",
+    "建行": "ccb", "建设": "ccb", "建设银行": "ccb", "中国建设银行": "ccb",
+    "农行": "abc", "农业": "abc", "农业银行": "abc", "中国农业银行": "abc",
+    "中行": "boc", "中国银行": "boc",
+    "交行": "bocom", "交通": "bocom", "交通银行": "bocom",
+    "招行": "cmb", "招商": "cmb", "招商银行": "cmb",
+    "中信": "citic", "中信银行": "citic",
+    "浦发": "spdb", "浦发银行": "spdb",
+    "民生": "cmbc", "民生银行": "cmbc",
+    "光大": "ceb", "光大银行": "ceb",
+    "兴业": "cib", "兴业银行": "cib",
+    "平安": "pab", "平安银行": "pab",
+    "邮储": "psbc", "邮储银行": "psbc", "邮政储蓄": "psbc",
+    "广发": "cgb", "广发银行": "cgb",
+    "华夏": "hxb", "华夏银行": "hxb",
+    "上海银行": "bosc", "上行": "bosc",
+    "宁波银行": "nbcb", "宁波": "nbcb",
+    "江苏银行": "jsbank", "江苏": "jsbank",
+    "长沙银行": "csbank", "长沙": "csbank",
+    "武汉农商行": "whrcb", "武汉农商": "whrcb", "武汉农村商业银行": "whrcb",
+    "汇丰中国": "hsbc", "汇丰银行（中国）": "hsbc",
+    "汇丰香港": "hsbc_hk", "香港汇丰": "hsbc_hk", "香港汇丰银行": "hsbc_hk",
+    "渣打香港": "scb_hk", "渣打": "scb_hk",
+    "中银香港": "boc_hk",
+    "东亚": "bea_hk", "东亚银行": "bea_hk",
+    "花旗香港": "citi_hk", "花旗": "citi_hk",
+    "运通香港": "amex_hk", "美国运通香港": "amex_hk",
+}
+
 #: 无歧义、可以作为「汇丰」这类词的候选
 _AMBIGUOUS = {"汇丰", "hsbc", "中银"}
+
+#: code 的等价形式：ccb / ccb_cn / ccb_hk 都视为同一家银行的不同地区实体
+_CODE_REGIONS = ("_cn", "_hk", "_us")
 
 _NORMALIZE_RE = re.compile(r"[\s（）()、,，.。·\-—_]+")
 _SUFFIXES = ("股份有限公司", "有限公司", "银行", "信用卡", "白金卡", "金卡")
@@ -117,8 +151,40 @@ def resolve_bank(
         if issuer.code.upper() == upper:
             return BankResolution(issuer.code)
 
+    # 英文缩写：ccb -> ccb_cn / ccb_hk / ccb
+    if re.fullmatch(r"[A-Za-z0-9_]+", raw):
+        base = raw.lower()
+        for suffix in _CODE_REGIONS:
+            if base.endswith(suffix):
+                base = base[: -len(suffix)]
+                break
+        countries_set = {str(item).upper() for item in countries if str(item).strip()}
+        matched = [
+            issuer
+            for issuer in issuer_list
+            if issuer.code.lower() in {base, base + "_cn", base + "_hk", base + "_us"}
+            and _country_match(issuer, countries_set)
+        ]
+        if matched:
+            codes = tuple(sorted({issuer.code for issuer in matched}))
+            return BankResolution(codes[0]) if len(codes) == 1 else BankResolution(None, codes)
+
     alias = BANK_ALIASES.get(raw) or BANK_ALIASES.get(normalize_name(raw))
     if alias:
+        base = alias.lower()
+        for suffix in _CODE_REGIONS:
+            if base.endswith(suffix):
+                base = base[: -len(suffix)]
+                break
+        matched = [
+            issuer
+            for issuer in issuer_list
+            if issuer.code.lower() in {base, base + "_cn", base + "_hk", base + "_us"}
+            and _country_match(issuer, {str(item).upper() for item in countries if str(item).strip()})
+        ]
+        if matched:
+            codes = tuple(sorted({issuer.code for issuer in matched}))
+            return BankResolution(codes[0]) if len(codes) == 1 else BankResolution(None, codes)
         return BankResolution(alias)
 
     needle = normalize_name(raw)
@@ -180,7 +246,13 @@ def match_product(
 
 
 def auto_issuer_code(name: str) -> str:
-    digest = hashlib.sha1(str(name).encode("utf-8")).hexdigest()[:8]
+    """新发卡行的 code：优先英文缩写（ccb），未知银行才用 bank_<hash>。"""
+
+    raw = str(name or "").strip()
+    english = ENGLISH_BANK_CODES.get(raw) or ENGLISH_BANK_CODES.get(normalize_name(raw))
+    if english:
+        return english
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
     return f"bank_{digest}"
 
 

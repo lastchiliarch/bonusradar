@@ -22,6 +22,7 @@ from typing import Any, Iterable, Mapping
 from .activity_query import build_user_cards
 from .activity_row import ActivityRowError, coerce_activity_row
 from .card_catalog_seed import seed_card_catalog
+from .catalog_resolver import normalize_name
 from .env_loader import load_dotenv
 from .mcp_auth import (
     BearerAuthMiddleware,
@@ -234,6 +235,22 @@ def save_catalog(
             current = repository.get_issuer(code) if code else None
             if mode == "create" and current is not None:
                 raise ValidationError(f"issuer {code} already exists")
+            if mode == "create":
+                # 按名称+国家查重：ccb 与已有 ccb_cn 不能重复建
+                existing_name = next(
+                    (
+                        item
+                        for item in repository.list_issuers(include_inactive=True)
+                        if normalize_name(item.name) == normalize_name(str(issuer.get("name") or ""))
+                        and (item.country_code or "CN").upper()
+                        == str(issuer.get("country_code") or "CN").upper()
+                    ),
+                    None,
+                )
+                if existing_name is not None:
+                    raise ValidationError(
+                        f"issuer with same name/country exists: {existing_name.code} ({existing_name.name})"
+                    )
             if mode == "update" and current is None:
                 raise ValidationError(f"issuer {code} does not exist")
             merged = {
@@ -257,6 +274,24 @@ def save_catalog(
             current_product = repository.get_card_product(code) if code else None
             if mode == "create" and current_product is not None:
                 raise ValidationError(f"card product {code} already exists")
+            if mode == "create":
+                wanted_issuer = str(product.get("issuer_code") or "").strip()
+                wanted_name = normalize_name(str(product.get("display_name") or product.get("alias") or ""))
+                same_product = next(
+                    (
+                        item
+                        for item in repository.list_card_products(
+                            CardProductListQuery(page=1, page_size=500)
+                        ).items
+                        if item.issuer_code == wanted_issuer
+                        and normalize_name(item.display_name) == wanted_name
+                    ),
+                    None,
+                )
+                if same_product is not None:
+                    raise ValidationError(
+                        f"card product with same name exists: {same_product.code} ({same_product.display_name})"
+                    )
             if mode == "update" and current_product is None:
                 raise ValidationError(f"card product {code} does not exist")
             merged_product = {

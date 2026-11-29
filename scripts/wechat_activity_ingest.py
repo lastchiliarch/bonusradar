@@ -80,6 +80,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--commit", action="store_true", help="真正写库（默认只 dry-run）")
     parser.add_argument("--no-auto-cards", action="store_true", help="不自动创建缺失的卡目录")
     parser.add_argument("--output", help="把抽取结果/错误写到 JSON 文件")
+    parser.add_argument("--ambiguous-log", default=os.getenv("WECHAT_AMBIGUOUS_LOG"))
     return parser.parse_args(argv)
 
 
@@ -298,6 +299,7 @@ def plan_catalog(
     planned_products: dict[tuple[str, str], str] = {}
     errors: list[dict[str, Any]] = []
     invalid: list[dict[str, Any]] = []
+    ambiguous: list[dict[str, Any]] = []
 
     for row in rows:
         row_errors = validate_activity_row(row)
@@ -317,13 +319,19 @@ def plan_catalog(
                 resolved_banks.append(resolution.code)
                 continue
             if resolution.candidates:
-                errors.append(
+                raw = row.get("raw_json") if isinstance(row.get("raw_json"), dict) else {}
+                ambiguous.append(
                     {
+                        "group": raw.get("source_group"),
                         "title": row.get("title"),
-                        "bank": token,
-                        "error": f"银行有多个候选：{', '.join(resolution.candidates)}，请补充 countries 或写全名",
+                        "field": "banks",
+                        "value": token,
+                        "candidates": list(resolution.candidates),
+                        "source_message_ids": raw.get("source_message_ids") or [],
+                        "evidence": raw.get("evidence"),
                     }
                 )
+                row["_blocked"] = True
                 resolved_banks.append(token)
                 continue
             if not auto_create or _looks_like_code(token):
@@ -341,6 +349,8 @@ def plan_catalog(
                 issuers.append(Issuer(code=code, name=token, country_code=country, is_active=1, created_at=None, updated_at=None))
             resolved_banks.append(code)
 
+        if row.get("_blocked"):
+            continue
         row["banks"] = _dedupe(resolved_banks) or ["ALL"]
         bank_codes = [code for code in row["banks"] if code.upper() != "ALL"]
 
@@ -397,7 +407,7 @@ def plan_catalog(
 
         row["product_ids"] = _dedupe(resolved_products) or ["ALL"]
 
-    return {"plan": plan, "errors": errors, "invalid": invalid}
+    return {"plan": plan, "errors": errors, "invalid": invalid, "ambiguous": ambiguous}
 
 
 def existing_source_refs(repository: Any) -> set[str]:
@@ -501,7 +511,16 @@ def main(argv: list[str] | None = None) -> int:
     planned = plan_catalog(all_rows, repository, auto_create=not args.no_auto_cards)
     report["catalog_plan"] = planned["plan"]
     report["invalid"] = planned["invalid"]
+    report["ambiguous"] = planned["ambiguous"]
     report["errors"].extend(planned["errors"])
+    if planned["ambiguous"]:
+        log_path = Path(args.ambiguous_log) if args.ambiguous_log else ROOT / "log/ambiguous-catalog.jsonl"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as handle:
+            for item in planned["ambiguous"]:
+                handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+        report["ambiguous_log"] = str(log_path)
+    all_rows = [row for row in all_rows if not row.pop("_blocked", False)]
 
     catalog_created: dict[str, list[dict[str, Any]]] = {"issuers": [], "products": [], "errors": []}
     if args.commit and (planned["plan"]["issuers"] or planned["plan"]["products"]):
