@@ -29,7 +29,18 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.activity_row import validate_activity_row  # noqa: E402
+from app.catalog_resolver import (  # noqa: E402
+    auto_issuer_code,
+    auto_product_code,
+    level_for_weight,
+    match_product,
+    normalize_name,
+    resolve_bank,
+    single_card_type,
+    single_network,
+)
 from app.env_loader import load_dotenv  # noqa: E402
+from app.models import CardProductListQuery, Issuer  # noqa: E402
 from app.mcp_server import ingest_activity_rows  # noqa: E402
 from app.mysql_repository import create_mysql_repository_from_env  # noqa: E402
 from app.memory_repository import MemoryRepository  # noqa: E402
@@ -41,7 +52,7 @@ DEFAULT_TIMEZONE = "Asia/Shanghai"
 MAX_CHARS = 60_000
 
 CONTRACT_HINT = """活动行字段（只输出有把握的字段）：
-title string 必填；banks string[] 发卡行 code；product_ids string[] 卡产品 code；
+title string 必填；banks string[] 发卡行 code 或中文简称（如 建行/工行）；product_ids string[] 卡产品 code 或卡名/简称；
 countries string[]（CN/HK/ALL）；regions / issue_regions / merchant_regions string[]（GB/T 2260 省2位/市4位，ALL=不限）；
 threshold_amount/discount_amount number；frequency daily|weekly|monthly|campaign|once；max_times int；
 audience all|new|existing|invite_only；scenario repayment|fuel|grocery|dining|travel|cross_border|miles_points|welcome|shopping|other；
@@ -67,6 +78,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--llm-timeout", type=float, default=float(os.getenv("LLM_TIMEOUT", "180")))
     parser.add_argument("--max-chars", type=int, default=int(os.getenv("LLM_MAX_INPUT_CHARS", str(MAX_CHARS))))
     parser.add_argument("--commit", action="store_true", help="真正写库（默认只 dry-run）")
+    parser.add_argument("--no-auto-cards", action="store_true", help="不自动创建缺失的卡目录")
     parser.add_argument("--output", help="把抽取结果/错误写到 JSON 文件")
     return parser.parse_args(argv)
 
@@ -149,7 +161,8 @@ def build_prompt(group: str, lines: list[tuple[int, str]], catalog: str) -> list
         "你是信用卡活动抽取器。只输出 JSON，不要解释。返回 {\"activities\": [...]}。\n"
         + CONTRACT_HINT
         + "\n活动必须来自给定聊天记录；同一活动多条消息合并为一条，source_message_ids 写全。\n"
-        + "卡产品/发卡行只能使用下面目录里的 code；目录没有的不要编造，留空让后续人工补。\n\n"
+        + "发卡行/卡产品优先用下面目录里的 code；也可以写中文全名或简称，脚本会先匹配目录，"
+        + "匹配不到再自动创建（dry-run 会先预览）。不要编造 code。\n\n"
         + catalog
     )
     user = f"群：{group}\n聊天记录：\n{messages}"
@@ -255,6 +268,138 @@ def normalize_candidate(
     return row
 
 
+def _dedupe(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(value for value in values if value))
+
+
+def _looks_like_code(value: str) -> bool:
+    """全大写/下划线的是 code；未知 code 不能自动当银行/卡名创建。"""
+
+    return bool(re.fullmatch(r"[A-Z0-9_\-]+", value.strip())) and any(ch.isalpha() for ch in value)
+
+
+def plan_catalog(
+    rows: list[dict[str, Any]],
+    repository: Any,
+    *,
+    auto_create: bool = True,
+) -> dict[str, Any]:
+    """把 banks/product_ids 里的中文名对齐到目录；缺失的生成创建计划。
+
+    返回 {plan: {issuers, products}, errors, invalid}；会就地改写 rows。
+    """
+
+    issuers = list(repository.list_issuers(include_inactive=True))
+    products = list(
+        repository.list_card_products(CardProductListQuery(page=1, page_size=500)).items
+    )
+    plan: dict[str, list[dict[str, Any]]] = {"issuers": [], "products": []}
+    planned_issuers: dict[str, str] = {}
+    planned_products: dict[tuple[str, str], str] = {}
+    errors: list[dict[str, Any]] = []
+    invalid: list[dict[str, Any]] = []
+
+    for row in rows:
+        row_errors = validate_activity_row(row)
+        if row_errors:
+            invalid.append({"title": row.get("title"), "errors": row_errors})
+            continue
+
+        countries = [str(item).upper() for item in row.get("countries") or []]
+        resolved_banks: list[str] = []
+        for token in row.get("banks") or []:
+            token = str(token).strip()
+            if not token or token.upper() == "ALL":
+                resolved_banks.append("ALL")
+                continue
+            resolution = resolve_bank(token, issuers, countries=countries)
+            if resolution.code:
+                resolved_banks.append(resolution.code)
+                continue
+            if resolution.candidates:
+                errors.append(
+                    {
+                        "title": row.get("title"),
+                        "bank": token,
+                        "error": f"银行有多个候选：{', '.join(resolution.candidates)}，请补充 countries 或写全名",
+                    }
+                )
+                resolved_banks.append(token)
+                continue
+            if not auto_create or _looks_like_code(token):
+                resolved_banks.append(token)
+                if _looks_like_code(token):
+                    errors.append({"title": row.get("title"), "bank": token, "error": "未知银行 code，不会自动创建"})
+                continue
+            key = normalize_name(token)
+            code = planned_issuers.get(key)
+            if code is None:
+                code = auto_issuer_code(token)
+                planned_issuers[key] = code
+                country = next((item for item in countries if item != "ALL"), "CN")
+                plan["issuers"].append({"code": code, "name": token, "country_code": country})
+                issuers.append(Issuer(code=code, name=token, country_code=country, is_active=1, created_at=None, updated_at=None))
+            resolved_banks.append(code)
+
+        row["banks"] = _dedupe(resolved_banks) or ["ALL"]
+        bank_codes = [code for code in row["banks"] if code.upper() != "ALL"]
+
+        resolved_products: list[str] = []
+        for token in row.get("product_ids") or []:
+            token = str(token).strip()
+            if not token or token.upper() == "ALL":
+                resolved_products.append("ALL")
+                continue
+            matched = match_product(token, products, issuer_codes=bank_codes)
+            if matched is not None:
+                resolved_products.append(matched.code)
+                continue
+            key = normalize_name(token)
+            code = next(
+                (planned_products[(issuer, key)] for issuer in bank_codes if (issuer, key) in planned_products),
+                None,
+            )
+            if code is not None:
+                resolved_products.append(code)
+                continue
+            if not auto_create or _looks_like_code(token):
+                resolved_products.append(token)
+                if _looks_like_code(token):
+                    errors.append({"title": row.get("title"), "card": token, "error": "未知卡产品 code，不会自动创建"})
+                continue
+            if not bank_codes:
+                errors.append(
+                    {
+                        "title": row.get("title"),
+                        "card": token,
+                        "error": "缺少发卡行，无法自动创建卡产品",
+                    }
+                )
+                resolved_products.append(token)
+                continue
+            issuer_code = bank_codes[0]
+            code = auto_product_code(issuer_code, token)
+            network = single_network(row.get("networks") or [])
+            card_type = single_card_type(row.get("card_types") or [])
+            level = level_for_weight(row.get("min_level_weight"), network)
+            product = {
+                "code": code,
+                "display_name": token,
+                "alias": token,
+                "issuer_code": issuer_code,
+                "network_code": network,
+                "level_code": level,
+                "type_code": card_type,
+            }
+            planned_products[(issuer_code, key)] = code
+            plan["products"].append(product)
+            resolved_products.append(code)
+
+        row["product_ids"] = _dedupe(resolved_products) or ["ALL"]
+
+    return {"plan": plan, "errors": errors, "invalid": invalid}
+
+
 def existing_source_refs(repository: Any) -> set[str]:
     refs: set[str] = set()
     for row in repository.load_activity_rows():
@@ -352,12 +497,31 @@ def main(argv: list[str] | None = None) -> int:
             next_id += 1
         row.setdefault("group_id", str(row["id"]))
 
-    invalid = []
-    for row in all_rows:
-        errors = validate_activity_row(row)
-        if errors:
-            invalid.append({"title": row.get("title"), "errors": errors})
-    report["invalid"] = invalid
+    # 银行/卡名对齐；缺的生成创建计划（默认 dry-run 只预览）
+    planned = plan_catalog(all_rows, repository, auto_create=not args.no_auto_cards)
+    report["catalog_plan"] = planned["plan"]
+    report["invalid"] = planned["invalid"]
+    report["errors"].extend(planned["errors"])
+
+    catalog_created: dict[str, list[dict[str, Any]]] = {"issuers": [], "products": [], "errors": []}
+    if args.commit and (planned["plan"]["issuers"] or planned["plan"]["products"]):
+        for issuer in planned["plan"]["issuers"]:
+            try:
+                saved = catalog_service.upsert_issuer(issuer)
+                catalog_created["issuers"].append({"code": saved.code, "name": saved.name})
+            except Exception as error:  # noqa: BLE001
+                catalog_created["errors"].append({"issuer": issuer, "error": str(error)})
+        for product in planned["plan"]["products"]:
+            try:
+                saved = catalog_service.upsert_card_product(product)
+                catalog_created["products"].append({"code": saved.code, "display_name": saved.display_name})
+            except Exception as error:  # noqa: BLE001
+                catalog_created["errors"].append({"product": product, "error": str(error)})
+    report["catalog_created"] = catalog_created
+    if catalog_created["errors"]:
+        report["errors"].extend(
+            {"stage": "catalog", **item} for item in catalog_created["errors"]
+        )
 
     if all_rows:
         result = ingest_activity_rows(
@@ -365,8 +529,23 @@ def main(argv: list[str] | None = None) -> int:
             repository,
             all_rows,
             dry_run=not args.commit,
-            strict_catalog=True,
+            strict_catalog=bool(args.commit),
         )
+        if not args.commit:
+            planned_codes = {
+                str(item["code"]).upper()
+                for item in planned["plan"]["products"]
+            }
+            planned_banks = {
+                str(item["code"]).upper()
+                for item in planned["plan"]["issuers"]
+            }
+            result["unknown_product_ids"] = [
+                code for code in result.get("unknown_product_ids", []) if code not in planned_codes
+            ]
+            result["unknown_issuers"] = [
+                code for code in result.get("unknown_issuers", []) if code not in planned_banks
+            ]
         report["ingest"] = result
     else:
         report["ingest"] = {
@@ -383,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.output).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    if report["errors"] or invalid or not report["ingest"].get("ok", False):
+    if report["errors"] or report["invalid"] or not report["ingest"].get("ok", False):
         return 1
     return 0
 

@@ -71,11 +71,11 @@ class WechatActivityPipelineTest(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    def run_pipeline(self, *extra: str) -> tuple[int, dict]:
+    def run_pipeline(self, *extra: str, llm: str = FAKE_LLM) -> tuple[int, dict]:
         buffer = io.StringIO()
         with mock.patch.object(pipeline, "MemoryRepository", return_value=self.repo), \
              mock.patch.object(pipeline, "read_group_messages", side_effect=lambda args, group: fake_reader(group)), \
-             mock.patch.object(pipeline, "call_llm", return_value=FAKE_LLM), \
+             mock.patch.object(pipeline, "call_llm", return_value=llm), \
              contextlib.redirect_stdout(buffer):
             code = pipeline.main(
                 [
@@ -121,6 +121,121 @@ class WechatActivityPipelineTest(unittest.TestCase):
         lines = pipeline.message_lines(fake_reader("群一")["messages"])
         self.assertIn("卡友A", lines[0][1])
         self.assertIn("[群一-m1]", lines[0][1])
+
+    def test_bank_and_card_short_names_are_resolved(self) -> None:
+        llm = json.dumps(
+            {
+                "activities": [
+                    {
+                        "title": "建行龙卡白活动",
+                        "banks": ["建行"],
+                        "product_ids": ["龙卡白"],
+                        "countries": ["CN"],
+                        "regions": ["ALL"],
+                        "issue_regions": ["ALL"],
+                        "merchant_regions": ["ALL"],
+                        "threshold_amount": 1000,
+                        "discount_amount": 50,
+                        "start_time": "2026-11-20T00:00:00+08:00",
+                        "end_time": "2026-11-30T00:00:00+08:00",
+                        "source_message_ids": ["m1"],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        code, report = self.run_pipeline(llm=llm)
+        self.assertEqual(0, code, report)
+        self.assertEqual([], report["catalog_plan"]["products"])
+        self.assertEqual(2, report["ingest"]["imported"])
+        self.assertEqual([], report["ingest"]["unknown_product_ids"])
+
+    def test_missing_card_is_auto_created(self) -> None:
+        llm = json.dumps(
+            {
+                "activities": [
+                    {
+                        "title": "建行大山白活动",
+                        "banks": ["建设银行"],
+                        "product_ids": ["建行大山白"],
+                        "countries": ["CN"],
+                        "regions": ["ALL"],
+                        "issue_regions": ["ALL"],
+                        "merchant_regions": ["ALL"],
+                        "networks": ["UNIONPAY"],
+                        "card_types": ["CREDIT"],
+                        "min_level_weight": 30,
+                        "threshold_amount": 1000,
+                        "discount_amount": 80,
+                        "start_time": "2026-11-20T00:00:00+08:00",
+                        "end_time": "2026-11-30T00:00:00+08:00",
+                        "source_message_ids": ["m1"],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+
+        code, preview = self.run_pipeline(llm=llm)
+        self.assertEqual(0, code, preview)
+        planned = preview["catalog_plan"]["products"]
+        self.assertEqual(1, len(planned))
+        self.assertEqual("ccb_cn", planned[0]["issuer_code"])
+        self.assertIsNone(self.repo.get_card_product(planned[0]["code"]))
+
+        code, committed = self.run_pipeline("--commit", llm=llm)
+        self.assertEqual(0, code, committed)
+        product = self.repo.get_card_product(planned[0]["code"])
+        self.assertIsNotNone(product)
+        self.assertEqual("建行大山白", product.alias)
+        self.assertEqual("ccb_cn", product.issuer_code)
+        self.assertEqual("platinum", product.level_code)
+
+    def test_ambiguous_bank_is_reported(self) -> None:
+        llm = json.dumps(
+            {
+                "activities": [
+                    {
+                        "title": "汇丰活动",
+                        "banks": ["汇丰"],
+                        "product_ids": ["hsbc_hk_pulse"],
+                        "countries": ["ALL"],
+                        "regions": ["ALL"],
+                        "issue_regions": ["ALL"],
+                        "merchant_regions": ["ALL"],
+                        "start_time": "2026-11-20T00:00:00+08:00",
+                        "end_time": "2026-11-30T00:00:00+08:00",
+                        "source_message_ids": ["m1"],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        code, report = self.run_pipeline(llm=llm)
+        self.assertEqual(1, code)
+        self.assertTrue(any("多个候选" in item.get("error", "") for item in report["errors"]))
+
+    def test_no_auto_cards_leaves_unknown_code(self) -> None:
+        llm = json.dumps(
+            {
+                "activities": [
+                    {
+                        "title": "新卡活动",
+                        "banks": ["建行"],
+                        "product_ids": ["建行大山白"],
+                        "countries": ["CN"],
+                        "start_time": "2026-11-20T00:00:00+08:00",
+                        "end_time": "2026-11-30T00:00:00+08:00",
+                        "source_message_ids": ["m1"],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        code, report = self.run_pipeline("--no-auto-cards", llm=llm)
+        self.assertEqual(0, code)
+        self.assertEqual([], report["catalog_plan"]["products"])
+        self.assertIn("建行大山白", [code.upper() for code in report["ingest"]["unknown_product_ids"]])
 
     def test_model_supplied_id_is_ignored(self) -> None:
         row = pipeline.normalize_candidate(

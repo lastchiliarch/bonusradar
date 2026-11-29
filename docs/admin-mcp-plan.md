@@ -266,8 +266,13 @@ python scripts/wechat_activity_ingest.py \
   重复跑同一时间段会跳过已入库的 source_ref。
 - **默认 dry-run**：输出 `groups / candidates / invalid / duplicates / ingest`，
   `--commit` 才写 `activity`；未知 bank/product 仍走严格校验。
-- **缺卡**：脚本不会自动建卡；报告里出现 `unknown_product_ids` 时用 MCP 的
-  `catalog_search` / `catalog_create` 补齐，再重跑。
+- **自动建卡**：LLM 可以输出「建行 / 龙卡白 / 建行大山白」这类中文名；脚本先按
+  简称/全名匹配已有发卡行与卡产品（建行 → ccb_cn，龙卡白 → ccb_platinum），
+  匹配不到才生成创建计划。`--no-auto-cards` 可关闭自动创建。
+- **创建规则**：新卡的 code 为 `<issuer>_auto_<hash>`，alias/display_name 保留中文名；
+  卡组织/卡种/等级从活动行的 networks/card_types/min_level_weight 推导
+  （等级必须符合卡组织联动表）。dry-run 只输出 `catalog_plan`，`--commit` 才落库。
+- **歧义不猜**：如「汇丰」同时匹配汇丰中国/香港，脚本会报错要求补 countries 或写全名。
 
 ## 6. 安全与运维
 
