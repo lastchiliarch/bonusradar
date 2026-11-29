@@ -56,6 +56,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     push_parser.add_argument("--activity-id", type=int, default=None)
     push_parser.add_argument("--user-id", default=None)
     push_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
+    push_parser.add_argument(
+        "--source",
+        default="auto",
+        choices=["auto", "legacy", "activity"],
+        help="auto = 新表有数据走新表（索引匹配），否则走旧表（卡交集）",
+    )
 
     claim_parser = subparsers.add_parser(
         "dispatch-claims", help="给到了领奖时间的活动发领奖提醒（幂等，可挂 cron）"
@@ -128,11 +134,20 @@ def main() -> None:
         return
 
     if args.command in {"dispatch-pushes", "dispatch-claims"}:
-        user_card_service = build_services(repository)["user_card_service"]
+        services = build_services(repository)
+        user_card_service = services["user_card_service"]
         if args.command == "dispatch-pushes":
-            result = user_card_service.dispatch_push_notifications(
-                activity_id=args.activity_id, user_id=args.user_id
-            )
+            source = getattr(args, "source", "auto")
+            if source == "auto":
+                source = services["service"].public_activity_source()
+            if source == "activity":
+                result = user_card_service.dispatch_index_push_notifications(
+                    activity_id=args.activity_id, user_id=args.user_id
+                )
+            else:
+                result = user_card_service.dispatch_push_notifications(
+                    activity_id=args.activity_id, user_id=args.user_id
+                )
         else:
             result = user_card_service.dispatch_claim_reminders(
                 activity_id=args.activity_id, user_id=args.user_id

@@ -124,6 +124,38 @@ class ActivityRepository(ABC):
     ) -> None:
         raise NotImplementedError
 
+    # -- 新表推送 / 领奖提醒（独立 dispatch 表，避免与旧表 id 撞号） --
+
+    @abstractmethod
+    def load_activity_rows(self) -> list[dict[str, Any]]:
+        """全量行（含下线），供 CLI 重新灌索引。"""
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_push_users(self) -> list[dict[str, Any]]:
+        """开启推送且账户可用的用户，带省市与推送金额门槛。"""
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_index_push_dispatches(self, user_id: str) -> set[int]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def record_index_push_dispatch(
+        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
+    ) -> None:
+        raise NotImplementedError
+
+    @abstractmethod
+    def list_index_claim_dispatches(self, user_id: str) -> set[int]:
+        raise NotImplementedError
+
+    @abstractmethod
+    def record_index_claim_dispatch(
+        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
+    ) -> None:
+        raise NotImplementedError
+
     @abstractmethod
     def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
         raise NotImplementedError

@@ -67,6 +67,8 @@ class MemoryRepository(
         #: 新 activity 表（索引/公共页数据源），键是 id
         self.activity_rows: dict[int, dict[str, Any]] = {}
         self.activity_rejected_rows: list[dict[str, Any]] = []
+        self.index_push_dispatches: set[tuple[int, str]] = set()
+        self.index_claim_dispatches: set[tuple[int, str]] = set()
         self.activity_cards: dict[int, list[str]] = {}
         self.activity_status_logs: list[dict[str, Any]] = []
         self.push_dispatches: set[tuple[int, str]] = set()
@@ -279,6 +281,40 @@ class MemoryRepository(
             if isinstance(value, (list, tuple)):
                 stored[column] = value[0] if value else None
         self.activity_rows[int(stored["id"])] = stored
+
+    def load_activity_rows(self) -> list[dict[str, Any]]:
+        return list(self.activity_rows.values())
+
+    def list_push_users(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "user_uid": account.user_uid,
+                "email": account.email,
+                "province_code": account.province_code,
+                "city_code": account.city_code,
+                "push_min_value_amount": account.push_min_value_amount,
+            }
+            for account in self.accounts.values()
+            if account.push_email_enabled == 1
+            and account.status == int(AccountStatus.ACTIVE)
+            and account.email
+        ]
+
+    def list_index_push_dispatches(self, user_id: str) -> set[int]:
+        return {activity_id for activity_id, uid in self.index_push_dispatches if uid == user_id}
+
+    def record_index_push_dispatch(
+        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
+    ) -> None:
+        self.index_push_dispatches.add((int(activity_id), user_id))
+
+    def list_index_claim_dispatches(self, user_id: str) -> set[int]:
+        return {activity_id for activity_id, uid in self.index_claim_dispatches if uid == user_id}
+
+    def record_index_claim_dispatch(
+        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
+    ) -> None:
+        self.index_claim_dispatches.add((int(activity_id), user_id))
 
     def insert_activity_rejected(
         self,

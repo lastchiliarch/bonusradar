@@ -574,6 +574,7 @@ class ActivityMatchEngine:
                     "frequency": act["frequency"],
                     "max_times": act["max_times"],
                     "value_score": act.get("value_score"),
+                    "end_time": act["end_time"],
                     "confidence": confidence,
                     "confidence_reasons": list(reasons),
                 }
@@ -650,6 +651,7 @@ class ActivityMatchEngine:
                     "tier_count": len(tiers),
                     "tiers": tiers,
                     "value_score": best.get("value_score"),
+                    "end_time": best["end_time"],
                     "matched_cards": entry["cards"],
                     "confidence": "degraded" if entry["reasons"] else "exact",
                     "confidence_reasons": sorted(entry["reasons"]),

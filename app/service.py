@@ -1054,6 +1054,122 @@ class UserCardService:
                 failed += 1
         return PushDispatchResult(dispatched=dispatched, skipped=skipped, failed=failed)
 
+    def dispatch_index_push_notifications(
+        self, activity_id: int | None = None, user_id: str | None = None
+    ) -> PushDispatchResult:
+        """新表推送：用索引匹配算目标（卡 ∩ 地区 ∩ 发卡地 ∩ 等级 ∩ 名额）。
+
+        与旧 ``dispatch_push_notifications`` 并行，写独立的
+        ``activity_index_push_dispatches``，避免两套 id 空间在同一个去重表里撞号。
+        幂等：已推送过的 (activity, user) 不会重复发信。
+        """
+
+        from .activity_matcher import MatchContext, get_engine
+        from .activity_query import build_user_cards
+        from .regions import user_region_candidates
+
+        if self.account_service is None:
+            raise ValidationError("account service is not configured")
+        if self.activity_repository is None:
+            raise ValidationError("activity repository is not configured")
+        if self.catalog_repository is None:
+            raise ValidationError("catalog repository is not configured")
+
+        engine = get_engine()
+        engine.reload_from_db_rows(self.activity_repository.load_activity_rows())
+
+        users = self.activity_repository.list_push_users()
+        if user_id is not None:
+            users = [row for row in users if row["user_uid"] == user_id]
+
+        dispatched = skipped = failed = 0
+        for user in users:
+            uid = user["user_uid"]
+            try:
+                cards = build_user_cards(
+                    self.catalog_repository,
+                    self.repository.list_all_user_cards(uid),
+                    user_region_candidates(user.get("province_code"), user.get("city_code")),
+                )
+                if not cards:
+                    skipped += 1
+                    continue
+                context = MatchContext(cards=cards, audience_tags=frozenset({"EXISTING"}))
+                items = engine.match(context)
+            except Exception:
+                self.logger.exception(
+                    "index push matching failed", extra={"event": "push.index.failed", "user_id": uid}
+                )
+                failed += 1
+                continue
+
+            already = self.activity_repository.list_index_push_dispatches(uid)
+            min_value = float(user.get("push_min_value_amount") or 0)
+            for item in items:
+                target_id = item["activity_id"]
+                if activity_id is not None and target_id != activity_id:
+                    continue
+                if target_id in already or float(item.get("monthly_value") or 0) < min_value:
+                    skipped += 1
+                    continue
+                try:
+                    card_names = "、".join(
+                        card.get("card_name") or card.get("card_id") or "已录入卡"
+                        for card in item.get("matched_cards", [])
+                    ) or "你的卡"
+                    subject = f"Bonusraders 新活动：{item['title']}"
+                    text = self._build_index_push_text(user.get("email") or "", item, card_names)
+                    email_log_id = self._send_email(user["email"], "activity_push", subject, text)
+                    self.activity_repository.record_index_push_dispatch(
+                        target_id, uid, email_log_id, utc_now()
+                    )
+                    already.add(target_id)
+                    dispatched += 1
+                except Exception:
+                    self.logger.exception(
+                        "index push email failed",
+                        extra={
+                            "event": "push.index.failed",
+                            "user_id": uid,
+                            "activity_id": target_id,
+                        },
+                    )
+                    failed += 1
+
+        self.logger.info(
+            "index push dispatched",
+            extra={
+                "event": "push.index.completed",
+                "dispatched": dispatched,
+                "skipped": skipped,
+                "failed": failed,
+                "activity_id": activity_id,
+                "user_id": user_id,
+            },
+        )
+        return PushDispatchResult(dispatched=dispatched, skipped=skipped, failed=failed)
+
+    @staticmethod
+    def _build_index_push_text(recipient_email: str, item: dict[str, Any], card_names: str) -> str:
+        base_url = (os.getenv("APP_BASE_URL") or "").rstrip("/")
+        lines = [
+            f"{recipient_email}，你持有的 {card_names} 命中了新活动：",
+            "",
+            str(item.get("title") or "活动"),
+        ]
+        if item.get("monthly_value"):
+            lines.append(f"月化价值约 {item['monthly_value']} 元")
+        end_time = item.get("end_time")
+        if end_time:
+            lines.append(
+                f"截止：{to_beijing_text(datetime.fromtimestamp(int(end_time), tz=timezone.utc))}"
+            )
+        detail = str(item.get("detail") or "").strip()
+        if detail:
+            lines.append(detail)
+        lines.append(f"详情：{base_url}/activities/{item['activity_id']}" if base_url else f"详情：/activities/{item['activity_id']}")
+        return "\n".join(lines).strip()
+
     def dispatch_claim_reminders(
         self,
         *,

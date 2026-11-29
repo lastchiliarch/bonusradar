@@ -511,6 +511,57 @@ class MySQLRepository(
         )
         self._commit()
 
+    def load_activity_rows(self) -> list[dict[str, Any]]:
+        return self._fetch_all("SELECT * FROM activity ORDER BY id")
+
+    def list_push_users(self) -> list[dict[str, Any]]:
+        return self._fetch_all(
+            """
+            SELECT user_uid, email, province_code, city_code, push_min_value_amount
+            FROM users
+            WHERE push_email_enabled = 1 AND status = %s AND deleted_at IS NULL AND email IS NOT NULL
+            """,
+            (int(AccountStatus.ACTIVE),),
+        )
+
+    def list_index_push_dispatches(self, user_id: str) -> set[int]:
+        rows = self._fetch_all(
+            "SELECT activity_id FROM activity_index_push_dispatches WHERE user_id = %s", (user_id,)
+        )
+        return {int(row["activity_id"]) for row in rows}
+
+    def record_index_push_dispatch(
+        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
+    ) -> None:
+        self._execute(
+            """
+            INSERT INTO activity_index_push_dispatches (activity_id, user_id, email_log_id, sent_at)
+            VALUES (%s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE sent_at = VALUES(sent_at), email_log_id = VALUES(email_log_id)
+            """,
+            (activity_id, user_id, email_log_id, sent_at),
+        )
+        self._commit()
+
+    def list_index_claim_dispatches(self, user_id: str) -> set[int]:
+        rows = self._fetch_all(
+            "SELECT activity_id FROM activity_index_claim_dispatches WHERE user_id = %s", (user_id,)
+        )
+        return {int(row["activity_id"]) for row in rows}
+
+    def record_index_claim_dispatch(
+        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
+    ) -> None:
+        self._execute(
+            """
+            INSERT INTO activity_index_claim_dispatches (activity_id, user_id, email_log_id, sent_at)
+            VALUES (%s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE sent_at = VALUES(sent_at), email_log_id = VALUES(email_log_id)
+            """,
+            (activity_id, user_id, email_log_id, sent_at),
+        )
+        self._commit()
+
     def insert_activity_rejected(
         self,
         *,

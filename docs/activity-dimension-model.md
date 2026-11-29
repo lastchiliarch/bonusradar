@@ -495,6 +495,15 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 - 卡目录补齐 ✅（13 个缺失产品，目录 45 款 / 27 家发卡行）
 - `card_requests` 同产品 ≥3 人（去重后）自动置顶 ✅，列表返回 `request_count` / `pinned`
 
+### 推送 / 领奖提醒（迁移状态）
+
+* 新表推送已落地：`dispatch-pushes --source auto|legacy|activity`。
+  `activity` 档用索引匹配（卡 ∩ 地区 ∩ 发卡地 ∩ 等级 ∩ 名额），写独立的
+  `activity_index_push_dispatches`，不会和旧表 id 撞号；尊重推送金额门槛与地区资料。
+* 新表**领奖提醒未落地**：新表还没有 `claim_*` 字段（`claim_reminder_enabled /
+  claim_delay_days / claim_release_time / claim_starts_at / claim_note`），
+  需要先补列与契约，再按 `activity_index_claim_dispatches` 去重。
+
 ### P2 —— 场景、叠加、风险（已落地）
 
 - `activity.scenario` 取代 `event_type_code`；旧码由 `activity_public.LEGACY_EVENT_BY_SCENARIO`
