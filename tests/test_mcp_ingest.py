@@ -232,6 +232,7 @@ class McpProtocolTest(unittest.TestCase):
                     tools = await client.list_tools()
                     self.assertEqual(
                         {
+                            "activity_search",
                             "catalog_options",
                             "catalog_search",
                             "catalog_create",

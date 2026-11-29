@@ -19,12 +19,15 @@ import argparse
 import os
 from typing import Any, Iterable, Mapping
 
+from .activity_query import build_user_cards
+from .activity_row import ActivityRowError, coerce_activity_row
 from .card_catalog_seed import seed_card_catalog
 from .env_loader import load_dotenv
 from .mcp_auth import BearerAuthMiddleware, TokenConfig, require_scope, set_transport_mode
 from .memory_repository import MemoryRepository
 from .models import CardProductListQuery
 from .repository import ActivityRepository, CatalogRepository
+from .regions import user_region_candidates
 from .service import ActivityService, CardCatalogService, ValidationError
 
 MCP_INSTRUCTIONS = """Bonusradar 活动录入。
@@ -292,6 +295,205 @@ def update_catalog(catalog_service: CardCatalogService, **kwargs: Any) -> dict[s
     return save_catalog(catalog_service, mode="update", **kwargs)
 
 
+def _compact_activity(item: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": item["id"],
+        "group_id": item["group_id"],
+        "title": item["title"],
+        "status": item["status"],
+        "banks": item["banks"],
+        "product_ids": item["product_ids"],
+        "networks": item["networks"],
+        "card_types": item["card_types"],
+        "regions": item["regions"],
+        "issue_regions": item["issue_regions"],
+        "merchant_regions": item["merchant_regions"],
+        "threshold_amount": item["threshold_amount"],
+        "discount_amount": item["discount_amount"],
+        "monthly_value": item["monthly_value"],
+        "frequency": item["frequency"],
+        "max_times": item["max_times"],
+        "scenario": item["scenario"],
+        "quota_status": item["quota_status"][0] if item["quota_status"] else "UNKNOWN",
+        "start_time": item["start_time"],
+        "end_time": item["end_time"],
+    }
+
+
+def _matches_filters(
+    item: Mapping[str, Any],
+    *,
+    keyword: str | None,
+    bank: str | None,
+    network: str | None,
+    card_type: str | None,
+    scenario: str | None,
+    min_monthly_value: float | None,
+    max_monthly_value: float | None,
+) -> bool:
+    if keyword and keyword.strip().lower() not in str(item["title"]).lower():
+        return False
+    if bank and bank.strip().upper() not in item["banks"]:
+        return False
+    if network and network.strip().upper() not in item["networks"]:
+        return False
+    if card_type and card_type.strip().upper() not in item["card_types"]:
+        return False
+    if scenario and item["scenario"].upper() != scenario.strip().upper():
+        return False
+    monthly = float(item["monthly_value"] or 0)
+    if min_monthly_value is not None and monthly < float(min_monthly_value):
+        return False
+    if max_monthly_value is not None and monthly > float(max_monthly_value):
+        return False
+    return True
+
+
+def search_activities(
+    activity_service: ActivityService,
+    catalog_service: CardCatalogService,
+    repository: ActivityRepository,
+    *,
+    page: int = 1,
+    page_size: int = 20,
+    keyword: str | None = None,
+    bank: str | None = None,
+    network: str | None = None,
+    card_type: str | None = None,
+    scenario: str | None = None,
+    min_monthly_value: float | None = None,
+    max_monthly_value: float | None = None,
+    include_offline: bool = False,
+    user_id: str | None = None,
+    username: str | None = None,
+) -> dict[str, Any]:
+    """活动检索：默认分页返回全部在线活动；传 user_id/username 时只返回其卡可参与的。"""
+
+    page = max(1, int(page))
+    page_size = max(1, min(int(page_size), 100))
+    if user_id and username:
+        raise ValidationError("user_id and username cannot be used together")
+    if min_monthly_value is not None and max_monthly_value is not None:
+        if float(min_monthly_value) > float(max_monthly_value):
+            raise ValidationError("min_monthly_value must be <= max_monthly_value")
+
+    rows = repository.load_activity_rows()
+    normalized: list[dict[str, Any]] = []
+    malformed = 0
+    for row in rows:
+        try:
+            item = coerce_activity_row(row)
+        except ActivityRowError:
+            malformed += 1
+            continue
+        if not include_offline and int(item["status"]) != 1:
+            continue
+        normalized.append(item)
+    by_id = {item["id"]: item for item in normalized}
+
+    if not user_id and not username:
+        filtered = [
+            item
+            for item in normalized
+            if _matches_filters(
+                item,
+                keyword=keyword,
+                bank=bank,
+                network=network,
+                card_type=card_type,
+                scenario=scenario,
+                min_monthly_value=min_monthly_value,
+                max_monthly_value=max_monthly_value,
+            )
+        ]
+        filtered.sort(key=lambda item: (-float(item["monthly_value"] or 0), int(item["id"])))
+        start = (page - 1) * page_size
+        return {
+            "mode": "all",
+            "items": [_compact_activity(item) for item in filtered[start : start + page_size]],
+            "total": len(filtered),
+            "page": page,
+            "page_size": page_size,
+            "malformed_skipped": malformed,
+        }
+
+    account = (
+        repository.get_account_by_user_uid(user_id)
+        if user_id
+        else repository.get_account_by_username(username)
+    )
+    if account is None:
+        raise ValidationError("user not found")
+    cards = build_user_cards(
+        catalog_service.repository,
+        repository.list_all_user_cards(account.user_uid),
+        user_region_candidates(account.province_code, account.city_code),
+    )
+    if not cards:
+        return {
+            "mode": "user",
+            "user_id": account.user_uid,
+            "username": account.username,
+            "items": [],
+            "total": 0,
+            "page": page,
+            "page_size": page_size,
+            "note": "该用户没有录入卡片",
+        }
+
+    from .activity_matcher import MatchContext, get_engine
+
+    engine = get_engine()
+    engine.reload_from_db_rows(rows)
+    matched = engine.match(
+        MatchContext(cards=cards, keyword=keyword, audience_tags=frozenset({"EXISTING"}))
+    )
+    items: list[dict[str, Any]] = []
+    for hit in matched:
+        row = by_id.get(int(hit["activity_id"]))
+        if row is None:
+            continue
+        if not include_offline and int(row["status"]) != 1:
+            continue
+        if not _matches_filters(
+            row,
+            keyword=None,  # 关键词已由索引处理
+            bank=bank,
+            network=network,
+            card_type=card_type,
+            scenario=scenario,
+            min_monthly_value=min_monthly_value,
+            max_monthly_value=max_monthly_value,
+        ):
+            continue
+        compact = _compact_activity(row)
+        compact.update(
+            {
+                "activity_id": hit["activity_id"],
+                "monthly_value": hit["monthly_value"],
+                "matched_cards": [
+                    card.get("card_name") or card.get("card_id")
+                    for card in hit.get("matched_cards", [])
+                ],
+                "confidence": hit["confidence"],
+                "confidence_reasons": hit.get("confidence_reasons", []),
+                "tier_count": hit.get("tier_count", 1),
+            }
+        )
+        items.append(compact)
+    start = (page - 1) * page_size
+    return {
+        "mode": "user",
+        "user_id": account.user_uid,
+        "username": account.username,
+        "items": items[start : start + page_size],
+        "total": len(items),
+        "page": page,
+        "page_size": page_size,
+        "malformed_skipped": malformed,
+    }
+
+
 def create_mcp_server(
     activity_service: ActivityService,
     catalog_service: CardCatalogService,
@@ -310,6 +512,48 @@ def create_mcp_server(
 
         require_scope("catalog:read")
         return catalog_options(catalog_service)
+
+    @mcp.tool()
+    def activity_search(
+        page: int = 1,
+        page_size: int = 20,
+        keyword: str | None = None,
+        bank: str | None = None,
+        network: str | None = None,
+        card_type: str | None = None,
+        scenario: str | None = None,
+        min_monthly_value: float | None = None,
+        max_monthly_value: float | None = None,
+        include_offline: bool = False,
+        user_id: str | None = None,
+        username: str | None = None,
+    ) -> dict:
+        """检索活动。
+
+        默认可不传参数：分页返回全部在线活动（按月化价值降序）。
+        传 user_id 或 username 时，只返回该用户名下卡可参与的活动。
+        可组合 keyword / bank / network / card_type / scenario /
+        min_monthly_value / max_monthly_value 过滤；include_offline 仅影响全量模式。
+        """
+
+        require_scope("activity:read")
+        return search_activities(
+            activity_service,
+            catalog_service,
+            repository,
+            page=page,
+            page_size=page_size,
+            keyword=keyword,
+            bank=bank,
+            network=network,
+            card_type=card_type,
+            scenario=scenario,
+            min_monthly_value=min_monthly_value,
+            max_monthly_value=max_monthly_value,
+            include_offline=include_offline,
+            user_id=user_id,
+            username=username,
+        )
 
     @mcp.tool()
     def catalog_search(query: str, limit: int = 20) -> dict:

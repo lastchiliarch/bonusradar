@@ -4,6 +4,7 @@
       "name": "pi-local",
       "token": "replace-with-a-random-token",
       "scopes": [
+        "activity:read",
         "activity:write",
         "catalog:read",
         "catalog:write"

@@ -140,15 +140,19 @@ if __name__ == "__main__":
   `enabled:false` / 无 scope 直接跳过；失败 401。
 - stdio 传输没有 HTTP 头，安全边界是启动它的进程，因此**不校验 token**；
   工具内 `require_scope()` 在 stdio 下直接放行。
-- 权限在工具内检查（`activity:write` / `catalog:read` / `catalog:write`），
+- 权限在工具内检查（`activity:read` / `activity:write` / `catalog:read` / `catalog:write`），
   不在中间件解析 JSON-RPC body。
 - 以后要自建/IdP，换成 SDK 的 `TokenVerifier + AuthSettings` 即可，工具代码不动。
 
-## 4. 工具面（5 个）
+## 4. 工具面（6 个）
 
 活动相关只有一个录入工具；卡目录是「读枚举 / 搜索 / 新建 / 更新」四个动作：
 
 ```python
+activity_search(page=1, page_size=20, keyword=None, bank=None, network=None,
+                card_type=None, scenario=None, min_monthly_value=None,
+                max_monthly_value=None, include_offline=False,
+                user_id=None, username=None) -> dict
 catalog_options() -> dict
 catalog_search(query: str, limit: int = 20) -> dict
 catalog_create(issuer: dict | None = None, product: dict | None = None, dry_run: bool = True) -> dict
@@ -156,6 +160,9 @@ catalog_update(issuer: dict | None = None, product: dict | None = None, dry_run:
 activity_ingest(rows: list[dict], dry_run: bool = True, strict_catalog: bool = True) -> dict
 ```
 
+- `activity_search`：只读。**不传参数 = 分页返回全部在线活动**（按月化价值降序）；
+  传 `user_id`/`username` 时只返回该用户持卡可参与的活动（索引匹配）；
+  支持 keyword / bank / network / card_type / scenario / 月化金额区间 / include_offline。
 - `catalog_options`：只读，返回卡组织、卡种、国家与 `levels_by_network` 联动表。
 - `catalog_search`：只读，按 code / 名称 / 别名搜发卡行与卡产品。
 - `catalog_create`：新建发卡行/卡产品；**code 已存在会报错，不覆盖**。
@@ -243,7 +250,7 @@ Pi 复核（可人工看一眼）→ activity_ingest(rows, dry_run=False)
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| P1 | `app/mcp_server.py`（stdio）+ `catalog_options/catalog_search/catalog_create/catalog_update/activity_ingest` + 自动 id + token 配置 + 测试 | ✅ |
+| P1 | `app/mcp_server.py`（stdio）+ `activity_search/catalog_options/catalog_search/catalog_create/catalog_update/activity_ingest` + 自动 id + token 配置 + 测试 | ✅ |
 | P2 | HTTP 传输 + Bearer middleware（同一份 server，`--transport http`） | ✅ |
 | P3 | Pi/微信抽取提示词与脚本串联（不放进 MCP） | 下一步 |
 | P4 | 幂等 `source_ref`（可选，重复抽取时再加） | 待定 |
