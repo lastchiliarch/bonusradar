@@ -33,7 +33,11 @@ activity_cards(activity_id FK, product_code FK, PRIMARY KEY(activity_id, product
 
 辅助表：`wool_activity_status_logs`、`file_assets`，以及账号/鉴权/邮件相关表。完整 DDL 见 `docs/mysql-schema.sql`（源码在 `app/mysql_schema.py`）。
 
-## 3. 匹配
+## 3. 匹配（历史说明）
+
+> 下面这段 SQL 描述的是旧 `wool_activities` 的卡交集匹配，**已不再用于线上匹配**：
+> 匹配改走 `activity` 表 + tantivy 索引（`app/activity_matcher.py`），旧链路已删除。
+> 旧表仍保留给投稿/审核流程使用。
 
 ```sql
 SELECT DISTINCT a.*

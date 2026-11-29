@@ -340,19 +340,6 @@ class MemoryRepository(
     def list_activity_cards(self, activity_id: int) -> list[str]:
         return list(self.activity_cards.get(activity_id, []))
 
-    def list_activities_for_card_codes(self, card_codes: list[str]) -> list[Activity]:
-        wanted = set(card_codes)
-        if not wanted:
-            return []
-        rows = [
-            row
-            for row in self.activities.values()
-            if row["lifecycle_status"] == int(LifecycleStatus.ONLINE)
-            and wanted.intersection(self.activity_cards.get(row["id"], []))
-        ]
-        rows.sort(key=lambda row: (row["end_at"], -(row["value_score"] or 0), -row["id"]))
-        return [self._to_activity(row) for row in rows]
-
     def create_file_asset(
         self,
         *,

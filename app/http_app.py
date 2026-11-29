@@ -672,18 +672,6 @@ def create_app(
         user_id = require_user_id(request, body.user_id)
         return require_account_service().confirm_email_bind(user_id, body.email, body.code).to_dict()
 
-    @app.get("/api/account/activity-matches")
-    async def get_account_activity_matches(request: Request) -> dict[str, Any]:
-        """旧匹配（wool_activities 卡交集）。
-
-        **已降级为兜底**：主页/账户页/详情页默认走 ``/api/activity-index/matches``，
-        只有索引未就绪（503）时前端才回退到这里。新代码不要再用。
-        """
-
-        body = AccountIdentityRequest.model_validate(dict(request.query_params))
-        user_id = require_user_id(request, body.user_id)
-        return user_card_service.list_matching_activities({"user_id": user_id}).to_dict()
-
     @app.get("/api/activity-index/matches")
     async def activity_index_matches(request: Request) -> Any:
         """按 tantivy 索引返回当前用户可参与的活动（游标分页）。

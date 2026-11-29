@@ -567,7 +567,6 @@ class MySQLRepository(
             ),
         )
         self._commit()
-        self._commit()
 
     def list_activity_cards(self, activity_id: int) -> list[str]:
         rows = self._fetch_all(
@@ -575,22 +574,6 @@ class MySQLRepository(
             (activity_id,),
         )
         return [row["product_code"] for row in rows]
-
-    def list_activities_for_card_codes(self, card_codes: list[str]) -> list[Activity]:
-        if not card_codes:
-            return []
-        placeholders = ", ".join(["%s"] * len(card_codes))
-        rows = self._fetch_all(
-            f"""
-            SELECT DISTINCT {ACTIVITY_COLUMNS}
-            FROM wool_activities a
-            JOIN activity_cards ac ON ac.activity_id = a.id
-            WHERE a.lifecycle_status = %s AND ac.product_code IN ({placeholders})
-            ORDER BY a.end_at ASC, a.value_score DESC, a.id DESC
-            """,
-            [int(LifecycleStatus.ONLINE), *card_codes],
-        )
-        return self._to_activities(rows)
 
     def create_file_asset(
         self,

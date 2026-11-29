@@ -155,10 +155,6 @@ class ActivityRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def list_activities_for_card_codes(self, card_codes: list[str]) -> list[Activity]:
-        raise NotImplementedError
-
-    @abstractmethod
     def create_file_asset(
         self,
         *,

@@ -89,7 +89,6 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 | POST | `/api/user/cards` | 绑卡 `{product_code, nickname?}` |
 | PUT | `/api/user/cards/{id}` | 改昵称 `{nickname}`（其他字段只读） |
 | POST | `/api/user/card-requests` | 提交"我想要这张卡"给运营 |
-| GET | `/api/account/activity-matches` | 旧卡交集匹配（仅索引 503 时兜底） |
 | POST | `/api/user/activities` | 用户投稿活动（需审核） |
 | GET | `/api/user/activities` | 我投稿的活动 |
 | POST | `/api/user/uploads/images` | 上传活动截图 |

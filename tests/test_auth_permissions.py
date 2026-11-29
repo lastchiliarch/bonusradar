@@ -11,7 +11,7 @@ class AuthPermissionTest(HarnessTestCase):
         for path in (
             "/api/account/profile",
             "/api/user/cards",
-            "/api/account/activity-matches",
+            "/api/user/cards/1",
         ):
             response = self.h.client.get(path)
             self.assertEqual(401, response.status_code, path)

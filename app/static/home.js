@@ -2,8 +2,6 @@ const homeState = {
   account: null,
   featuredActivities: [],
   matchedActivities: [],
-  //: "index" = activity 索引（主路径）；"legacy" = 索引未就绪时的兜底
-  matchSource: "index",
   matchNote: "",
   cards: [],
 };
@@ -44,23 +42,15 @@ async function loadPersonalData() {
   homeState.cards = cardsResponse.ok ? (cardsResponse.data.items || []) : [];
 
   if (indexResponse.ok) {
-    homeState.matchSource = "index";
     homeState.matchNote = "";
     homeState.matchedActivities = indexResponse.data.items || [];
     return;
   }
 
-  // 索引是派生视图，未建好（503）时退回旧的卡交集匹配，保证首页不空窗。
-  if (indexResponse.data?.error_code === "ACTIVITY_INDEX_NOT_READY") {
-    homeState.matchSource = "legacy";
-    homeState.matchNote = "活动索引未就绪，暂用旧匹配";
-    const legacyResponse = await fetchJson("/api/account/activity-matches");
-    homeState.matchedActivities = legacyResponse.ok ? (legacyResponse.data.items || []) : [];
-    return;
-  }
-
-  homeState.matchSource = "index";
-  homeState.matchNote = indexResponse.error || "";
+  // 索引是派生视图：未建好时明确提示，不再回退旧匹配
+  homeState.matchNote = indexResponse.data?.error_code === "ACTIVITY_INDEX_NOT_READY"
+    ? "活动索引未就绪，稍后刷新"
+    : indexResponse.error || "匹配服务暂时不可用";
   homeState.matchedActivities = [];
 }
 
@@ -304,36 +294,30 @@ function formatPlainAmount(value) {
  */
 function renderMatchedCards(matches, { limit = 3 } = {}) {
   return matches.slice(0, limit).map((match) => {
-    const legacy = Boolean(match.activity);
-    const activity = legacy ? match.activity || {} : {};
-    const activityId = legacy ? activity.id : match.activity_id;
-    const title = legacy ? activity.title : match.title;
-    const monthlyValue = legacy ? activity.estimated_value_amount : match.monthly_value;
-    const detail = legacy
-      ? activity.summary || activity.reward_detail || activity.event_type_label || ""
-      : match.detail || "";
+    const activityId = match.activity_id;
+    const title = match.title;
+    const monthlyValue = match.monthly_value;
+    const detail = match.detail || "";
     const matchedCardLabels = (match.matched_cards || [])
       .map((card) => card.card_name || card.alias || card.product_name || card.product_code || "已录入卡片")
       .map((label) => `<span class="meta-pill">${escapeHtml(label)}</span>`)
       .join("");
     const reasons = (match.confidence_reasons || []).map((reason) => MATCH_REASON_LABELS[reason] || reason);
-    const degraded = !legacy && match.confidence === "degraded"
+    const degraded = match.confidence === "degraded"
       ? `<span class="badge badge-pending">${escapeHtml((reasons.join("，") || "资料不全") + "，已放宽匹配")}</span>`
       : '<span class="badge badge-ready">已命中</span>';
     const warnings = (match.warnings || [])
       .map((warning) => `<span class="badge badge-pending">${escapeHtml(warning)}</span>`)
       .join("");
-    const tiers = legacy
-      ? ""
-      : (match.tiers || [])
-          .slice(0, 3)
-          .map(
-            (tier) =>
-              `<span class="meta-pill">满 ${formatPlainAmount(tier.threshold_amount)} 减 ${formatPlainAmount(
-                tier.discount_amount
-              )}</span>`
-          )
-          .join("");
+    const tiers = (match.tiers || [])
+      .slice(0, 3)
+      .map(
+        (tier) =>
+          `<span class="meta-pill">满 ${formatPlainAmount(tier.threshold_amount)} 减 ${formatPlainAmount(
+            tier.discount_amount
+          )}</span>`
+      )
+      .join("");
     return `
       <article class="activity-card public-activity-card">
         <div class="activity-card-header">
@@ -350,7 +334,7 @@ function renderMatchedCards(matches, { limit = 3 } = {}) {
         <div class="activity-card-meta">
           ${matchedCardLabels}
           ${tiers}
-          ${!legacy && match.value_score ? `<span class="meta-pill">价值分 ${match.value_score}/9</span>` : ""}
+          ${match.value_score ? `<span class="meta-pill">价值分 ${match.value_score}/9</span>` : ""}
           ${warnings}
         </div>
         <div class="activity-card-actions top-gap">

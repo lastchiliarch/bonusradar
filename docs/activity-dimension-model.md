@@ -447,13 +447,14 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 
 | 页面 | 主路径 | 兜底 |
 |---|---|---|
-| 首页 | `GET /api/activity-index/matches?page_size=20` | 索引 503 时回退 `/api/account/activity-matches`，并在状态标签注明「索引未就绪，暂用旧匹配」 |
+| 首页 | `GET /api/activity-index/matches?page_size=20` | 索引 503 时提示「索引未就绪」，不回退旧匹配 |
 | 账户页 | `GET /api/activity-index/matches`（游标分页 + 关键词 + 金额过滤） | 只展示 503 提示，不再重复渲染旧匹配面板 |
-| 活动详情 | `GET /api/activity-index/matches/{activity_id}` | 返回 `in_index=false`（旧表活动）或 503 时，回退旧的卡交集匹配 |
+| 活动详情 | `GET /api/activity-index/matches/{activity_id}` | `in_index=false` 或 503 时直接说明「未进入匹配索引」，不回退 |
 
-旧的 `/api/account/activity-matches` **只作为索引 503 时的兜底**，主路径不再调用。详情页的单条接口除
-`matched` 外还返回 `in_index`，用来在迁移期区分「新表活动」和「旧表活动」——两者 id 空间不同，
-不能混用。用户没填资料时详情页会显示 `region_missing` / `issue_region_missing` 的放宽提示。
+旧的 `/api/account/activity-matches` 与卡交集匹配链路已整体删除（接口、
+`list_matching_activities`、`list_activities_for_card_codes`、`ActivityMatch*` 模型）。
+详情页的单条接口除 `matched` 外还返回 `in_index`，用来区分「已入库活动」和「历史活动」。
+用户没填资料时详情页会显示 `region_missing` / `issue_region_missing` 的放宽提示。
 
 > 迁移期注意：两套 id 空间不同，公共页按**整表**切换数据源（`ACTIVITY_PUBLIC_SOURCE=auto|activity|legacy`），
 > 不按 id 混读。桥接行复用旧 id，所以旧详情链接不会断；但运营导入的新表行如果和旧活动撞 id，

@@ -39,8 +39,6 @@ from .models import (
     Activity,
     ActivityListQuery,
     ActivityListResult,
-    ActivityMatch,
-    ActivityMatchListResult,
     CardProduct,
     CardProductListQuery,
     CardRequest,
@@ -897,27 +895,6 @@ class UserCardService:
     # ------------------------------------------------------------------
     # matching
     # ------------------------------------------------------------------
-
-    def list_matching_activities(self, payload: dict) -> ActivityMatchListResult:
-        user_id = payload.get("user_id")
-        if not user_id:
-            raise ValidationError("user_id is required")
-        self._assert_account_accessible(user_id)
-        if self.activity_repository is None:
-            raise ValidationError("activity repository is not configured")
-        cards = self.repository.list_all_user_cards(user_id)
-        if not cards:
-            return ActivityMatchListResult(items=[], total=0, user_card_total=0)
-        cards_by_code = {card.product_code: card for card in cards}
-        activities = self.activity_repository.list_activities_for_card_codes(list(cards_by_code))
-        items = [
-            ActivityMatch(
-                activity=activity,
-                matched_cards=[cards_by_code[code] for code in activity.card_codes if code in cards_by_code],
-            )
-            for activity in activities
-        ]
-        return ActivityMatchListResult(items=items, total=len(items), user_card_total=len(cards))
 
     def dispatch_index_push_notifications(
         self, activity_id: int | None = None, user_id: str | None = None

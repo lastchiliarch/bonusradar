@@ -80,6 +80,15 @@ class UserCardFlowTest(HarnessTestCase):
         self.assertFalse(dupe["pinned"])
         self.assertEqual(1, dupe["request_count"])
 
+    def test_binding_a_card_does_not_send_email(self) -> None:
+        """绑卡只写库；命中推送是独立的离线任务。"""
+        self.h.create_online_activity()
+        response = self.h.client.post(
+            "/api/user/cards", json={"product_code": "hsbc_hk_pulse", "nickname": "主力卡"}
+        )
+        self.assertEqual(201, response.status_code, response.text)
+        self.assertEqual([], self.h.email_sender.activity_messages)
+
     def test_binding_the_same_card_twice_returns_existing(self) -> None:
         first = self.h.client.post(
             "/api/user/cards", json={"product_code": "hsbc_hk_pulse"}

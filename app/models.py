@@ -635,32 +635,6 @@ class UserCardListResult:
 
 
 @dataclass(slots=True)
-class ActivityMatch:
-    activity: Activity
-    matched_cards: list[UserCard]
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "activity": self.activity.to_member_dict(),
-            "matched_cards": [card.to_dict() for card in self.matched_cards],
-        }
-
-
-@dataclass(slots=True)
-class ActivityMatchListResult:
-    items: list[ActivityMatch]
-    total: int
-    user_card_total: int
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "items": [item.to_dict() for item in self.items],
-            "total": self.total,
-            "user_card_total": self.user_card_total,
-        }
-
-
-@dataclass(slots=True)
 class PushDispatchResult:
     dispatched: int
     skipped: int
