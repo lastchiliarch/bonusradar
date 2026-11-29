@@ -54,18 +54,5 @@ class MatchingFlowTest(HarnessTestCase):
         self.assertEqual(201, response.status_code, response.text)
         self.assertEqual([], self.h.email_sender.activity_messages)
 
-    def test_notify_endpoint_sends_one_digest_email(self) -> None:
-        self.h.bind_card(self.user_id, "hsbc_hk_pulse")
-        self.h.create_online_activity(title="活动一")
-        self.h.create_online_activity(title="活动二")
-        response = self.h.client.post(
-            "/api/account/activity-matches/notify", json={}
-        )
-        self.assertEqual(200, response.status_code, response.text)
-        self.assertTrue(response.json()["sent"])
-        self.assertEqual(2, response.json()["matched_total"])
-        self.assertEqual(1, len(self.h.email_sender.activity_messages))
-
-
 if __name__ == "__main__":
     unittest.main()

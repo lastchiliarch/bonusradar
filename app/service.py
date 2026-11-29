@@ -41,7 +41,6 @@ from .models import (
     ActivityListResult,
     ActivityMatch,
     ActivityMatchListResult,
-    ActivityNotificationResult,
     CardProduct,
     CardProductListQuery,
     CardRequest,
@@ -920,35 +919,6 @@ class UserCardService:
         ]
         return ActivityMatchListResult(items=items, total=len(items), user_card_total=len(cards))
 
-    def send_activity_match_notification(self, payload: dict) -> ActivityNotificationResult:
-        user_id = payload.get("user_id")
-        if not user_id:
-            raise ValidationError("user_id is required")
-        if self.account_service is None:
-            raise ValidationError("account service is not configured")
-        account = self.account_service.get_profile(user_id)
-        if account.push_email_enabled != 1:
-            raise InvalidStateTransitionError("push email is disabled")
-        matches = self.list_matching_activities({"user_id": user_id})
-        if not matches.items:
-            return ActivityNotificationResult(
-                ok=True,
-                message="no eligible activities to notify",
-                sent=False,
-                matched_total=0,
-                recipient_email=account.email,
-            )
-        subject = f"Bonusraders 命中 {matches.total} 个可参与活动"
-        text = self._build_activity_match_email_text(account.email, matches)
-        self._send_email(account.email, "activity_match", subject, text)
-        return ActivityNotificationResult(
-            ok=True,
-            message="activity match notification sent",
-            sent=True,
-            matched_total=matches.total,
-            recipient_email=account.email,
-        )
-
     def dispatch_index_push_notifications(
         self, activity_id: int | None = None, user_id: str | None = None
     ) -> PushDispatchResult:
@@ -1119,21 +1089,6 @@ class UserCardService:
             updated_at=utc_now(),
         )
         return email_log.id
-
-    @staticmethod
-    def _build_activity_match_email_text(recipient_email: str, matches: ActivityMatchListResult) -> str:
-        lines = [f"{recipient_email}，你有 {matches.total} 个活动匹配成功：", ""]
-        for index, item in enumerate(matches.items, start=1):
-            card_names = "、".join(
-                card.alias or card.product_name or card.product_code for card in item.matched_cards
-            )
-            reward = item.activity.reward_detail or item.activity.summary or "请进入活动页查看详情"
-            lines.append(f"{index}. {item.activity.title}")
-            lines.append(f"   命中卡片：{card_names}")
-            lines.append(f"   奖励：{reward}")
-            lines.append(f"   截止：{to_beijing_text(item.activity.end_at)}")
-            lines.append("")
-        return "\n".join(lines).strip()
 
     @staticmethod
     def _catalog(repository: CatalogRepository | None) -> CatalogRepository:

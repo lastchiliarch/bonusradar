@@ -661,18 +661,6 @@ class ActivityMatchListResult:
 
 
 @dataclass(slots=True)
-class ActivityNotificationResult:
-    ok: bool
-    message: str
-    sent: bool
-    matched_total: int
-    recipient_email: str | None
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass(slots=True)
 class PushDispatchResult:
     dispatched: int
     skipped: int

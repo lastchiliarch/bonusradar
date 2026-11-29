@@ -750,13 +750,6 @@ def create_app(
             "item": None if item is None else serialize_match_item(item),
         }
 
-    @app.post("/api/account/activity-matches/notify")
-    async def notify_account_activity_matches(request: Request) -> dict[str, Any]:
-        payload = await request.json() if await request.body() else {}
-        body = AccountIdentityRequest.model_validate(payload)
-        user_id = require_user_id(request, body.user_id)
-        return user_card_service.send_activity_match_notification({"user_id": user_id}).to_dict()
-
     @app.get("/api/account/profile")
     async def get_account_profile(request: Request) -> dict[str, Any]:
         """当前会话对应的账户资料。不接受 user_id，身份只来自 cookie。"""

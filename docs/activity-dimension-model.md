@@ -451,7 +451,7 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 | 账户页 | `GET /api/activity-index/matches`（游标分页 + 关键词 + 金额过滤） | 只展示 503 提示，不再重复渲染旧匹配面板 |
 | 活动详情 | `GET /api/activity-index/matches/{activity_id}` | 返回 `in_index=false`（旧表活动）或 503 时，回退旧的卡交集匹配 |
 
-旧的 `/api/account/activity-matches` **降级为兜底**，新代码不再调用。详情页的单条接口除
+旧的 `/api/account/activity-matches` **只作为索引 503 时的兜底**，主路径不再调用。详情页的单条接口除
 `matched` 外还返回 `in_index`，用来在迁移期区分「新表活动」和「旧表活动」——两者 id 空间不同，
 不能混用。用户没填资料时详情页会显示 `region_missing` / `issue_region_missing` 的放宽提示。
 
