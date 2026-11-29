@@ -1,0 +1,148 @@
+"""本地微信活动流水线：多群读取、LLM JSON 解析、dry-run/commit、去重。"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from app.card_catalog_seed import seed_card_catalog
+from app.memory_repository import MemoryRepository
+from scripts import wechat_activity_ingest as pipeline
+
+
+def fake_reader(group: str, messages=None):
+    return {
+        "group": {"name": group},
+        "messages": messages
+        or [
+            {
+                "sort_seq": 1,
+                "server_id": f"{group}-m1",
+                "time": "2026-11-25T10:00:00+08:00",
+                "sender_name": "卡友A",
+                "text": "建行满1000减50，到11月30日",
+            }
+        ],
+    }
+
+
+FAKE_LLM = json.dumps(
+    {
+        "activities": [
+            {
+                "title": "建行满1000减50",
+                "banks": ["ccb_cn"],
+                "product_ids": ["ccb_platinum"],
+                "countries": ["CN"],
+                "regions": ["ALL"],
+                "issue_regions": ["ALL"],
+                "merchant_regions": ["ALL"],
+                "threshold_amount": 1000,
+                "discount_amount": 50,
+                "frequency": "once",
+                "max_times": 1,
+                "start_time": "2026-11-20T00:00:00+08:00",
+                "end_time": "2026-11-30T23:59:59+08:00",
+                "source_message_ids": ["m1"],
+                "evidence": "建行满1000减50",
+            }
+        ]
+    },
+    ensure_ascii=False,
+)
+
+
+class WechatActivityPipelineTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.repo = MemoryRepository()
+        seed_card_catalog(self.repo)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.output = Path(self.tmp.name) / "report.json"
+        self.env = mock.patch.dict(os.environ, {"DATABASE_BACKEND": "memory"})
+        self.env.start()
+
+    def tearDown(self) -> None:
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def run_pipeline(self, *extra: str) -> tuple[int, dict]:
+        buffer = io.StringIO()
+        with mock.patch.object(pipeline, "MemoryRepository", return_value=self.repo), \
+             mock.patch.object(pipeline, "read_group_messages", side_effect=lambda args, group: fake_reader(group)), \
+             mock.patch.object(pipeline, "call_llm", return_value=FAKE_LLM), \
+             contextlib.redirect_stdout(buffer):
+            code = pipeline.main(
+                [
+                    "--group", "群一",
+                    "--group", "群二",
+                    "--llm-endpoint", "http://127.0.0.1:9/v1",
+                    "--llm-model", "test-model",
+                    "--llm-key", "test-key",
+                    "--skill-env", "/nonexistent",
+                    "--output", str(self.output),
+                    *extra,
+                ]
+            )
+        return code, json.loads(self.output.read_text(encoding="utf-8"))
+
+    def test_multi_group_dry_run(self) -> None:
+        code, report = self.run_pipeline()
+        self.assertEqual(0, code)
+        self.assertTrue(report["dry_run"])
+        self.assertEqual(2, len(report["groups"]))
+        self.assertEqual(2, report["candidates"].__len__())
+        self.assertEqual(2, report["ingest"]["imported"])
+        self.assertEqual(0, report["ingest"]["rejected"].__len__())
+        self.assertEqual(0, self.repo.count_activity_rows())
+        self.assertEqual(2, report["ingest"]["imported"])
+
+    def test_commit_writes_and_dedupes(self) -> None:
+        code, report = self.run_pipeline("--commit")
+        self.assertEqual(0, code)
+        self.assertEqual(2, report["ingest"]["imported"])
+        self.assertEqual(2, self.repo.count_activity_rows())
+
+        code, second = self.run_pipeline("--commit")
+        self.assertEqual(0, code)
+        self.assertEqual(2, len(second["duplicates"]))
+        self.assertEqual(0, second["ingest"]["imported"])
+        self.assertEqual(2, self.repo.count_activity_rows())
+
+    def test_to_unix_and_message_lines(self) -> None:
+        self.assertEqual(
+            1795068000, pipeline.to_unix("2026-11-19T14:00:00+08:00", "Asia/Shanghai")
+        )
+        lines = pipeline.message_lines(fake_reader("群一")["messages"])
+        self.assertIn("卡友A", lines[0][1])
+        self.assertIn("[群一-m1]", lines[0][1])
+
+    def test_model_supplied_id_is_ignored(self) -> None:
+        row = pipeline.normalize_candidate(
+            {
+                "id": 1,
+                "group_id": "evil",
+                "title": "活动",
+                "start_time": "2026-11-20T00:00:00+08:00",
+                "end_time": "2026-11-30T00:00:00+08:00",
+                "source_message_ids": ["m1"],
+            },
+            group="群一",
+            timezone_name="Asia/Shanghai",
+            model="m",
+        )
+        self.assertNotIn("id", row)
+        self.assertNotIn("group_id", row)
+
+    def test_parse_llm_json_accepts_code_fence(self) -> None:
+        items = pipeline.parse_llm_json("```json\n" + FAKE_LLM + "\n```")
+        self.assertEqual("建行满1000减50", items[0]["title"])
+
+
+if __name__ == "__main__":
+    unittest.main()

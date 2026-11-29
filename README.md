@@ -137,3 +137,11 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 - "我想要这张卡"仍会入库排队，时效取决于人工处理（见 `docs/ops-runbook.md`）。
 - 活动截图 LLM 解析（原 `app/activity_parser.py`）已删除，`ACTIVITY_PARSE_*` 配置与 `openai` 依赖同步移除。
 - Magic Link 登录已移除：注册/登录改为用户名 + 密码，邮箱改为可选并可用于推送。
+
+## 本地活动抽取
+
+```bash
+.venv/bin/python scripts/wechat_activity_ingest.py --group "群名" --since 2026-11-21 --until 2026-11-28
+```
+
+默认 dry-run，`--commit` 才写库；详见 `docs/admin-mcp-plan.md`。

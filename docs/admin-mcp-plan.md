@@ -238,6 +238,37 @@ Pi 复核（可人工看一眼）→ activity_ingest(rows, dry_run=False)
 - 地区必须用 GB/T 2260；卡产品先 `catalog_search`，缺的用 `catalog_create` 创建；
 - 一次导入一批（10–50 条），失败行集中返回，避免逐条往返。
 
+### 本地流水线（微信读取 + LLM + 入库）
+
+入口：`scripts/wechat_activity_ingest.py`。微信数据库只能在本地读，所以这一步**不放进 MCP**；
+MCP 只负责确定性的检索/校验/写入能力，本地脚本直接复用同一套 `activity_row` / `activity_ingest`。
+
+```bash
+# 多个群一次抽取（--group 可重复）
+python scripts/wechat_activity_ingest.py \
+  --group "通天马牌VIP服务群" \
+  --group "九分Club卡友4-农YYDS" \
+  --since 2026-11-21 --until 2026-11-28 \
+  --output /tmp/wechat-activities.json      # 默认 dry-run
+
+# 确认无误后落库
+python scripts/wechat_activity_ingest.py \
+  --group "通天马牌VIP服务群" --group "九分Club卡友4-农YYDS" \
+  --since 2026-11-21 --until 2026-11-28 --commit
+```
+
+- **读取**：复用 `~/.agents/skills/wechat-summary/scripts/wechat_reader.py`，只读、Keychain 取密钥；
+  `--account` 默认取 skill `.env` 的 `WECHAT_ACCOUNT`。
+- **模型**：`LLM_END_POINT` / `LLM_SECRET_KEY` / `LLM_MODEL`，优先参数，其次环境变量，
+  最后读 skill `.env`；只发送群昵称、时间、正文与卡目录，不发送微信 ID/密钥。
+- **多个群**：每个群独立读取、独立分批（`--max-chars`）抽取，结果合并后一次性 dry-run/入库。
+- **去重**：每个活动在 `raw_json.source_ref` 写入 `wechat:<群>:<消息id...>`；
+  重复跑同一时间段会跳过已入库的 source_ref。
+- **默认 dry-run**：输出 `groups / candidates / invalid / duplicates / ingest`，
+  `--commit` 才写 `activity`；未知 bank/product 仍走严格校验。
+- **缺卡**：脚本不会自动建卡；报告里出现 `unknown_product_ids` 时用 MCP 的
+  `catalog_search` / `catalog_create` 补齐，再重跑。
+
 ## 6. 安全与运维
 
 - **最小权限**：token 只给需要写的人/进程；`activity:write` 与 `catalog:write` 分开授权。
