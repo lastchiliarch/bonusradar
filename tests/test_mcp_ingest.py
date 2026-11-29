@@ -7,7 +7,7 @@ import unittest
 
 import anyio
 
-from app.mcp_server import (catalog_options, create_catalog, create_mcp_server, ingest_activity_rows, search_catalog, update_catalog)
+from app.mcp_server import (build_catalog_options, create_catalog, create_mcp_server, ingest_activity_rows, search_catalog, update_catalog)
 from tests.support import Harness
 
 NOW = int(time.time())
@@ -148,7 +148,7 @@ class McpIngestTest(unittest.TestCase):
         self.assertTrue(result["products"])
 
     def test_catalog_options_expose_network_level_linkage(self) -> None:
-        options = catalog_options(self.h.catalog_service)
+        options = build_catalog_options(self.h.catalog_service)
         self.assertIn("unionpay", [item["code"] for item in options["networks"]])
         self.assertIn("platinum", [item["code"] for item in options["levels_by_network"]["visa"]])
         self.assertNotIn("world", [item["code"] for item in options["levels_by_network"]["visa"]])
@@ -241,6 +241,9 @@ class McpProtocolTest(unittest.TestCase):
                         },
                         {tool.name for tool in tools.tools},
                     )
+                    options = await client.call_tool("catalog_options", {})
+                    self.assertFalse(options.is_error)
+                    self.assertIn("visa", options.content[0].text)
                     result = await client.call_tool(
                         "activity_ingest", {"rows": [activity_row()], "dry_run": True}
                     )

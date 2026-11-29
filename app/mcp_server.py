@@ -152,7 +152,7 @@ def ingest_activity_rows(
     }
 
 
-def catalog_options(catalog_service: CardCatalogService) -> dict[str, Any]:
+def build_catalog_options(catalog_service: CardCatalogService) -> dict[str, Any]:
     """卡目录的枚举与联动关系，供调用侧选合法 code。"""
 
     from .models import (
@@ -517,7 +517,7 @@ def create_mcp_server(
         """返回卡组织、等级联动表、卡种与国家枚举，选 code 前先读它。"""
 
         require_scope("catalog:read")
-        return catalog_options(catalog_service)
+        return build_catalog_options(catalog_service)
 
     @mcp.tool()
     def activity_search(
