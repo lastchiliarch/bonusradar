@@ -144,19 +144,21 @@ if __name__ == "__main__":
   不在中间件解析 JSON-RPC body。
 - 以后要自建/IdP，换成 SDK 的 `TokenVerifier + AuthSettings` 即可，工具代码不动。
 
-## 4. 工具面（3 个）
+## 4. 工具面（4 个）
 
 活动相关只有一个录入工具；卡目录单独两个工具，职责清晰：
 
 ```python
+catalog_options() -> dict
 catalog_search(query: str, limit: int = 20) -> dict
 catalog_ensure(issuer: dict | None = None, product: dict | None = None, dry_run: bool = True) -> dict
 activity_ingest(rows: list[dict], dry_run: bool = True, strict_catalog: bool = True) -> dict
 ```
 
+- `catalog_options`：返回卡组织、卡种、国家与 `levels_by_network` 联动表，选 code 前先读。
 - `catalog_search`：按 code / 名称 / 别名搜发卡行与卡产品，供调用侧映射。
 - `catalog_ensure`：创建/更新发卡行与卡产品；`product.issuer_code` 可指向同一次创建的 issuer；
-  `dry_run` 默认 True。
+  `dry_run` 默认 True，且 dry-run 也会校验 network/level 联动与 issuer 是否存在。
 - `activity_ingest`：
   - `rows` 缺 `id` 自动分配（`MAX(id)+1`），`group_id` 默认 `str(id)`；
   - `strict_catalog=True`（默认）：`banks` / `product_ids` 不在目录里会**整批拒绝**并返回
@@ -238,7 +240,7 @@ Pi 复核（可人工看一眼）→ activity_ingest(rows, dry_run=False)
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| P1 | `app/mcp_server.py`（stdio）+ `catalog_search/catalog_ensure/activity_ingest` + 自动 id + token 配置 + 测试 | ✅ |
+| P1 | `app/mcp_server.py`（stdio）+ `catalog_options/catalog_search/catalog_ensure/activity_ingest` + 自动 id + token 配置 + 测试 | ✅ |
 | P2 | HTTP 传输 + Bearer middleware（同一份 server，`--transport http`） | ✅ |
 | P3 | Pi/微信抽取提示词与脚本串联（不放进 MCP） | 下一步 |
 | P4 | 幂等 `source_ref`（可选，重复抽取时再加） | 待定 |

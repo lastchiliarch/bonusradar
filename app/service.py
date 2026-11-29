@@ -244,45 +244,65 @@ class CardCatalogService:
             "levels_by_network": CARD_LEVEL_OPTIONS_BY_NETWORK,
         }
 
-    def upsert_issuer(self, payload: dict) -> Issuer:
-        code = self._required_text(payload.get("code"), "code")
-        name = self._required_text(payload.get("name"), "name")
-        return self.repository.upsert_issuer(
-            CreateIssuerCommand(code=code, name=name, country_code=payload.get("country_code"))
-        )
+    def validate_issuer(self, payload: dict) -> dict[str, Any]:
+        return {
+            "code": self._required_text(payload.get("code"), "code"),
+            "name": self._required_text(payload.get("name"), "name"),
+            "country_code": payload.get("country_code"),
+        }
 
-    def upsert_card_product(self, payload: dict) -> CardProduct:
+    def upsert_issuer(self, payload: dict) -> Issuer:
+        values = self.validate_issuer(payload)
+        return self.repository.upsert_issuer(CreateIssuerCommand(**values))
+
+    def validate_card_product(
+        self, payload: dict, *, assume_issuer: str | None = None
+    ) -> dict[str, Any]:
+        """校验并规范化卡产品参数（不写库），供 upsert 与 MCP dry-run 共用。"""
+
         code = self._required_text(payload.get("code"), "code")
         display_name = self._required_text(payload.get("display_name"), "display_name")
         issuer_code = self._required_text(payload.get("issuer_code"), "issuer_code")
-        if self.repository.get_issuer(issuer_code) is None:
+        if issuer_code != assume_issuer and self.repository.get_issuer(issuer_code) is None:
             raise ValidationError(f"issuer {issuer_code} does not exist")
+
         network_code = payload.get("network_code")
         if network_code is not None:
             network_code = self._required_text(network_code, "network_code")
             if network_code not in CARD_NETWORK_LABELS:
                 raise ValidationError("network_code is not supported")
+
         type_code = payload.get("type_code")
         if type_code is not None:
             type_code = self._required_text(type_code, "type_code")
             if type_code not in CARD_TYPE_LABELS:
                 raise ValidationError("type_code is not supported")
+
         level_code = payload.get("level_code")
         if level_code is not None:
             level_code = self._required_text(level_code, "level_code")
             allowed = {item["code"] for item in CARD_LEVEL_OPTIONS_BY_NETWORK.get(network_code or "", [])}
             if level_code not in allowed:
                 raise ValidationError(f"level_code {level_code} is not supported for network {network_code}")
-        return self.repository.upsert_card_product(
-            CreateCardProductCommand(
-                code=code,
-                display_name=display_name,
-                issuer_code=issuer_code,
-                network_code=network_code,
-                level_code=level_code,
-                type_code=type_code,
-            )
-        )
+
+        alias = payload.get("alias")
+        alias_text = str(alias).strip() if alias else None
+        if alias_text and len(alias_text) > 64:
+            raise ValidationError("alias must be at most 64 characters")
+
+        return {
+            "code": code,
+            "display_name": display_name,
+            "issuer_code": issuer_code,
+            "network_code": network_code,
+            "level_code": level_code,
+            "type_code": type_code,
+            "alias": alias_text or None,
+        }
+
+    def upsert_card_product(self, payload: dict) -> CardProduct:
+        values = self.validate_card_product(payload)
+        return self.repository.upsert_card_product(CreateCardProductCommand(**values))
 
     def list_card_products(self, payload: dict) -> dict[str, Any]:
         query = CardProductListQuery(

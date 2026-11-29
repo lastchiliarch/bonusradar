@@ -7,7 +7,7 @@ import unittest
 
 import anyio
 
-from app.mcp_server import create_mcp_server, ensure_catalog, ingest_activity_rows, search_catalog
+from app.mcp_server import (catalog_options, create_mcp_server, ensure_catalog, ingest_activity_rows, search_catalog)
 from tests.support import Harness
 
 NOW = int(time.time())
@@ -102,6 +102,7 @@ class McpIngestTest(unittest.TestCase):
             product={
                 "code": "test_card",
                 "display_name": "测试白金卡",
+                "alias": "测试白",
                 "issuer_code": "test_bank",
                 "network_code": "unionpay",
                 "level_code": "platinum",
@@ -112,7 +113,9 @@ class McpIngestTest(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual("test_bank", result["issuer"]["code"])
         self.assertEqual("test_card", result["product"]["code"])
-        self.assertIsNotNone(self.h.repository.get_card_product("test_card"))
+        product = self.h.repository.get_card_product("test_card")
+        self.assertIsNotNone(product)
+        self.assertEqual("测试白", product.alias)
 
         row = activity_row(banks=["TEST_BANK"], product_ids=["TEST_CARD"])
         imported = self.ingest([row], dry_run=False)
@@ -126,7 +129,8 @@ class McpIngestTest(unittest.TestCase):
             dry_run=True,
         )
         self.assertTrue(result["ok"])
-        self.assertEqual({"planned": {"code": "test_bank", "name": "测试银行"}}, result["issuer"])
+        self.assertEqual("test_bank", result["issuer"]["planned"]["code"])
+        self.assertEqual("测试银行", result["issuer"]["planned"]["name"])
         self.assertIsNone(self.h.repository.get_issuer("test_bank"))
 
     def test_catalog_ensure_reports_validation_error(self) -> None:
@@ -143,6 +147,30 @@ class McpIngestTest(unittest.TestCase):
         self.assertTrue(result["issuers"])
         self.assertTrue(result["products"])
 
+    def test_catalog_options_expose_network_level_linkage(self) -> None:
+        options = catalog_options(self.h.catalog_service)
+        self.assertIn("unionpay", [item["code"] for item in options["networks"]])
+        self.assertIn("platinum", [item["code"] for item in options["levels_by_network"]["visa"]])
+        self.assertNotIn("world", [item["code"] for item in options["levels_by_network"]["visa"]])
+        self.assertIn("CN", options["countries"])
+
+    def test_network_level_mismatch_is_rejected(self) -> None:
+        result = ensure_catalog(
+            self.h.catalog_service,
+            issuer={"code": "test_bank", "name": "测试银行"},
+            product={
+                "code": "bad_card",
+                "display_name": "错误等级卡",
+                "issuer_code": "test_bank",
+                "network_code": "visa",
+                "level_code": "world",  # world 属于 mastercard，不属于 visa
+                "type_code": "credit",
+            },
+            dry_run=True,
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("level_code", result["error"])
+
 
 class McpProtocolTest(unittest.TestCase):
     """真实 MCP 客户端调用一次工具，确认注册/序列化没问题。"""
@@ -158,7 +186,7 @@ class McpProtocolTest(unittest.TestCase):
                 async with Client(mcp) as client:
                     tools = await client.list_tools()
                     self.assertEqual(
-                        {"catalog_search", "catalog_ensure", "activity_ingest"},
+                        {"catalog_options", "catalog_search", "catalog_ensure", "activity_ingest"},
                         {tool.name for tool in tools.tools},
                     )
                     result = await client.call_tool(

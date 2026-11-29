@@ -143,6 +143,32 @@ def ingest_activity_rows(
     }
 
 
+def catalog_options(catalog_service: CardCatalogService) -> dict[str, Any]:
+    """卡目录的枚举与联动关系，供调用侧选合法 code。"""
+
+    from .models import (
+        CARD_LEVEL_OPTIONS_BY_NETWORK,
+        CARD_NETWORK_OPTIONS,
+        CARD_TYPE_OPTIONS,
+    )
+
+    countries = sorted(
+        {
+            issuer.country_code
+            for issuer in catalog_service.repository.list_issuers(include_inactive=True)
+            if issuer.country_code
+        }
+    )
+    return {
+        "networks": CARD_NETWORK_OPTIONS,
+        "types": CARD_TYPE_OPTIONS,
+        "levels_by_network": CARD_LEVEL_OPTIONS_BY_NETWORK,
+        "countries": countries,
+        "note": "network_code 与 level_code 必须成对：level_code 必须在 levels_by_network[network_code] 里；"
+                "只填 level 不填 network 会被拒绝。",
+    }
+
+
 def search_catalog(
     catalog_service: CardCatalogService,
     query: str,
@@ -177,21 +203,29 @@ def ensure_catalog(
         raise ValidationError("issuer or product is required")
     result: dict[str, Any] = {"ok": True, "dry_run": dry_run, "issuer": None, "product": None}
     try:
+        assume_issuer = None
         if issuer:
             if dry_run:
-                result["issuer"] = {"planned": issuer}
+                validated = catalog_service.validate_issuer(issuer)
+                assume_issuer = validated["code"]
+                result["issuer"] = {"planned": validated}
             else:
                 created = catalog_service.upsert_issuer(issuer)
+                assume_issuer = created.code
                 result["issuer"] = {"code": created.code, "name": created.name}
         if product:
             if dry_run:
-                result["product"] = {"planned": product}
+                validated = catalog_service.validate_card_product(
+                    product, assume_issuer=assume_issuer
+                )
+                result["product"] = {"planned": validated}
             else:
                 created = catalog_service.upsert_card_product(product)
                 result["product"] = {
                     "code": created.code,
                     "display_name": created.display_name,
                     "issuer_code": created.issuer_code,
+                    "alias": created.alias,
                 }
     except ValidationError as error:
         result.update({"ok": False, "error": str(error)})
@@ -211,6 +245,13 @@ def create_mcp_server(
     mcp = MCPServer("bonusradar-ops", instructions=MCP_INSTRUCTIONS)
 
     @mcp.tool()
+    def catalog_options() -> dict:
+        """返回卡组织、等级联动表、卡种与国家枚举，选 code 前先读它。"""
+
+        require_scope("catalog:read")
+        return catalog_options(catalog_service)
+
+    @mcp.tool()
     def catalog_search(query: str, limit: int = 20) -> dict:
         """按 code / 名称 / 别名搜索发卡行与卡产品。"""
 
@@ -227,8 +268,9 @@ def create_mcp_server(
 
         issuer:  {"code": "psbc_cn", "name": "中国邮政储蓄银行", "country_code": "CN"}
         product: {"code": "psbc_credit", "display_name": "邮储信用卡",
-                  "issuer_code": "psbc_cn", "network_code": "unionpay",
-                  "level_code": "platinum", "type_code": "credit"}
+                  "alias": "邮储信用卡", "issuer_code": "psbc_cn",
+                  "network_code": "unionpay", "level_code": "platinum",
+                  "type_code": "credit"}
         """
 
         require_scope("catalog:write")
