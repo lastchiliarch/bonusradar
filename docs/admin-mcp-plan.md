@@ -126,9 +126,10 @@ if __name__ == "__main__":
       "enabled": true
     },
     {
-      "name": "ci-rotate",
-      "token_sha256": "<sha256 hex>",
-      "scopes": ["activity:write"]
+      "name": "alice",
+      "token": "br_alice_xxx",
+      "scopes": ["activity:read"],
+      "user_id": "user_xxx"
     }
   ]
 }
@@ -136,6 +137,8 @@ if __name__ == "__main__":
 
 - 默认路径可用 `MCP_TOKENS_FILE` 覆盖；文件 world-readable 时启动会打 warning。
 - 生成 token：`python -c "import secrets; print('br_' + secrets.token_urlsafe(32))"`。
+- token 可选绑定 `user_id` / `username`：绑定后 `activity_search` 默认只查该用户，
+  显式传别的用户会被拒绝；不绑定视为管理员 token（全量检索）。
 - HTTP 传输用 `BearerAuthMiddleware`：`Authorization: Bearer <token>` → sha256 查表；
   `enabled:false` / 无 scope 直接跳过；失败 401。
 - stdio 传输没有 HTTP 头，安全边界是启动它的进程，因此**不校验 token**；
@@ -162,6 +165,7 @@ activity_ingest(rows: list[dict], dry_run: bool = True, strict_catalog: bool = T
 
 - `activity_search`：只读。**不传参数 = 分页返回全部在线活动**（按月化价值降序）；
   传 `user_id`/`username` 时只返回该用户持卡可参与的活动（索引匹配）；
+  **token 绑定用户时默认自动查该用户**（无需传参），显式查别人会被拒绝；
   支持 keyword / bank / network / card_type / scenario / 月化金额区间 / include_offline。
 - `catalog_options`：只读，返回卡组织、卡种、国家与 `levels_by_network` 联动表。
 - `catalog_search`：只读，按 code / 名称 / 别名搜发卡行与卡产品。

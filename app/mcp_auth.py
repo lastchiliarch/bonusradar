@@ -36,9 +36,15 @@ class AdminToken:
     name: str
     scopes: frozenset[str]
     token_hash: str
+    user_id: str | None = None
+    username: str | None = None
 
     def can(self, scope: str) -> bool:
         return "*" in self.scopes or scope in self.scopes
+
+    @property
+    def is_user_bound(self) -> bool:
+        return bool(self.user_id or self.username)
 
 
 class TokenConfig:
@@ -71,7 +77,13 @@ class TokenConfig:
             if not token_hash or not scopes:
                 logger.warning("mcp.tokens.entry_skipped name=%s reason=missing token/scopes", name)
                 continue
-            tokens[str(token_hash)] = AdminToken(name=name, scopes=scopes, token_hash=str(token_hash))
+            tokens[str(token_hash)] = AdminToken(
+                name=name,
+                scopes=scopes,
+                token_hash=str(token_hash),
+                user_id=str(entry.get("user_id")).strip() or None if entry.get("user_id") else None,
+                username=str(entry.get("username")).strip() or None if entry.get("username") else None,
+            )
         return cls(tokens)
 
     def authenticate(self, authorization: str | None) -> AdminToken | None:
@@ -103,6 +115,34 @@ def bind_token(token: AdminToken) -> Iterator[None]:
         yield
     finally:
         _current_token.reset(marker)
+
+
+def resolve_search_identity(
+    user_id: str | None, username: str | None
+) -> tuple[str | None, str | None]:
+    """把「token 绑定的用户」应用到检索参数上。
+
+    * token 绑定用户：默认查自己；显式传别的 user_id/username 会被拒绝；
+    * token 未绑定（管理员）：显式参数优先，不传就是全量检索；
+    * stdio 没有 token，可用 MCP_USER_ID / MCP_USERNAME 环境变量模拟绑定。
+    """
+
+    token = current_token()
+    if token is None:
+        mapped_id = (os.getenv("MCP_USER_ID") or "").strip() or None
+        mapped_name = (os.getenv("MCP_USERNAME") or "").strip() or None
+        if not mapped_id and not mapped_name:
+            return user_id, username
+    else:
+        if not token.is_user_bound:
+            return user_id, username
+        mapped_id, mapped_name = token.user_id, token.username
+
+    if user_id and mapped_id and user_id != mapped_id:
+        raise PermissionError("token is bound to another user")
+    if username and mapped_name and username != mapped_name:
+        raise PermissionError("token is bound to another user")
+    return user_id or mapped_id, username or mapped_name
 
 
 def require_scope(scope: str) -> None:

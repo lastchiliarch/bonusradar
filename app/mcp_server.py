@@ -23,7 +23,13 @@ from .activity_query import build_user_cards
 from .activity_row import ActivityRowError, coerce_activity_row
 from .card_catalog_seed import seed_card_catalog
 from .env_loader import load_dotenv
-from .mcp_auth import BearerAuthMiddleware, TokenConfig, require_scope, set_transport_mode
+from .mcp_auth import (
+    BearerAuthMiddleware,
+    TokenConfig,
+    require_scope,
+    resolve_search_identity,
+    set_transport_mode,
+)
 from .memory_repository import MemoryRepository
 from .models import CardProductListQuery
 from .repository import ActivityRepository, CatalogRepository
@@ -537,6 +543,7 @@ def create_mcp_server(
         """
 
         require_scope("activity:read")
+        user_id, username = resolve_search_identity(user_id, username)
         return search_activities(
             activity_service,
             catalog_service,

@@ -13,11 +13,13 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from app.mcp_auth import (
+    AdminToken,
     BearerAuthMiddleware,
     TokenConfig,
     bind_token,
     current_token,
     require_scope,
+    resolve_search_identity,
     set_transport_mode,
 )
 
@@ -55,6 +57,23 @@ class TokenConfigTest(unittest.TestCase):
         self.assertIsNone(self.config.authenticate("Bearer br_off"))
         self.assertFalse(self.config.authenticate("Bearer br_read").can("activity:write"))
         self.assertTrue(self.config.authenticate("Bearer br_read").can("activity:read"))
+
+    def test_token_can_bind_user(self) -> None:
+        path = Path(self.tmp.name) / "bound.json"
+        write_tokens(
+            path,
+            [
+                {
+                    "name": "alice",
+                    "token": "br_alice",
+                    "scopes": ["activity:read"],
+                    "user_id": "user_alice",
+                }
+            ],
+        )
+        token = TokenConfig.load(path).authenticate("Bearer br_alice")
+        self.assertEqual("user_alice", token.user_id)
+        self.assertTrue(token.is_user_bound)
 
     def test_sha256_token_file(self) -> None:
         import hashlib
@@ -118,6 +137,39 @@ class BearerMiddlewareTest(unittest.TestCase):
         response = self.client.post("/mcp", headers={"Authorization": "Bearer br_read"})
         self.assertEqual(403, response.status_code)
         self.assertIn("missing scope", response.json()["error"])
+
+
+class ResolveSearchIdentityTest(unittest.TestCase):
+    def tearDown(self) -> None:
+        set_transport_mode("stdio")
+
+    def test_bound_token_defaults_to_self(self) -> None:
+        set_transport_mode("http")
+        token = AdminToken(
+            name="alice", scopes=frozenset({"activity:read"}), token_hash="h", user_id="user_alice"
+        )
+        with bind_token(token):
+            self.assertEqual(("user_alice", None), resolve_search_identity(None, None))
+            self.assertEqual(("user_alice", None), resolve_search_identity("user_alice", None))
+            with self.assertRaises(PermissionError):
+                resolve_search_identity("user_bob", None)
+
+    def test_unbound_admin_can_query_anyone_or_all(self) -> None:
+        set_transport_mode("http")
+        token = AdminToken(name="admin", scopes=frozenset({"*"}), token_hash="h")
+        with bind_token(token):
+            self.assertEqual((None, None), resolve_search_identity(None, None))
+            self.assertEqual(("user_bob", None), resolve_search_identity("user_bob", None))
+
+    def test_stdio_env_fallback(self) -> None:
+        import os
+
+        set_transport_mode("stdio")
+        os.environ["MCP_USER_ID"] = "user_env"
+        try:
+            self.assertEqual(("user_env", None), resolve_search_identity(None, None))
+        finally:
+            os.environ.pop("MCP_USER_ID", None)
 
 
 class StdioScopeTest(unittest.TestCase):

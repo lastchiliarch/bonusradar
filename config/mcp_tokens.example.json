@@ -10,6 +10,15 @@
         "catalog:write"
       ],
       "enabled": true
+    },
+    {
+      "name": "alice",
+      "token": "replace-with-alice-token",
+      "scopes": [
+        "activity:read"
+      ],
+      "user_id": "user_xxx",
+      "enabled": false
     }
   ]
 }

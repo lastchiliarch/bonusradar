@@ -123,6 +123,38 @@ class McpSearchTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             self.search(user_id="user_missing")
 
+    def test_bound_token_defaults_to_own_cards(self) -> None:
+        from mcp import Client
+
+        from app.mcp_auth import AdminToken, bind_token, set_transport_mode
+
+        account = self.h.create_account("bound", email="bound@example.com")
+        self.h.account_service.update_region(account.user_uid, "41", "4101")
+        self.h.bind_card(account.user_uid, "ccb_platinum")
+
+        mcp = create_mcp_server(self.h.activity_service, self.h.catalog_service, self.h.repository)
+        token = AdminToken(
+            name="bound",
+            scopes=frozenset({"activity:read"}),
+            token_hash="h",
+            user_id=account.user_uid,
+        )
+        set_transport_mode("http")
+
+        async def main():
+            async with Client(mcp) as client:
+                result = await client.call_tool("activity_search", {})
+                return result
+
+        try:
+            with bind_token(token):
+                result = anyio.run(main)
+            self.assertFalse(result.is_error)
+            self.assertIn('"mode": "user"', result.content[0].text)
+            self.assertIn(account.user_uid, result.content[0].text)
+        finally:
+            set_transport_mode("stdio")
+
     def test_mcp_tool_list_exposes_search(self) -> None:
         from mcp import Client
 
