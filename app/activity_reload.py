@@ -30,14 +30,17 @@ import os
 import random
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Callable, Protocol
+
+from .models import ensure_utc
 
 logger = logging.getLogger(__name__)
 
 #: 与 ``docs`` 里活动表的列顺序一致；新增列时同步改这里
 FINGERPRINT_SQL = """
 SELECT COUNT(*) AS n,
-       COALESCE(MAX(updated_at), 0) AS m,
+       COALESCE(UNIX_TIMESTAMP(MAX(updated_at)), 0) AS m,
        COALESCE(SUM(CRC32(CONCAT_WS('|', id, status, updated_at))), 0) AS h
 FROM activity
 """
@@ -53,6 +56,28 @@ SELECT id, group_id, title, status,
 FROM activity
 ORDER BY id
 """
+
+
+def _as_epoch(value: Any) -> int:
+    """把 MAX(updated_at) 统一成 epoch 秒。
+
+    SQL 里已经用 ``UNIX_TIMESTAMP``，但不同驱动/旧实现可能回 datetime 或字符串，
+    这里兜底一次，避免指纹计算把索引重载整个拖垮。
+    """
+
+    if value is None:
+        return 0
+    if isinstance(value, datetime):
+        return int(ensure_utc(value).timestamp())
+    text = str(value).strip()
+    if not text:
+        return 0
+    if text.lstrip("-").isdigit():
+        return int(text)
+    try:
+        return int(ensure_utc(datetime.fromisoformat(text)).timestamp())
+    except ValueError:
+        return 0
 
 
 class ActivitySource(Protocol):
@@ -77,7 +102,7 @@ class SqlActivitySource:
         if not rows:
             return (0, 0, 0)
         row = rows[0]
-        return (int(row["n"]), int(row["m"]), int(row["h"]))
+        return (int(row["n"]), _as_epoch(row["m"]), int(row["h"]))
 
     def load_rows(self) -> list[dict[str, Any]]:
         return self.fetch_all(ROWS_SQL, ())

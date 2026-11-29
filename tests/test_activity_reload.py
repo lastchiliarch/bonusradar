@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timezone
 
 from app.activity_reload import (
     ActivityReloader,
@@ -104,6 +105,14 @@ class ActivityReloaderTest(unittest.TestCase):
         self.assertEqual(source.fingerprint(), (3, 111, 222))
         self.assertEqual(len(source.load_rows()), 3)
         self.assertEqual(len(seen), 2)
+
+    def test_fingerprint_tolerates_datetime_string(self):
+        """MySQL 驱动可能把 MAX(updated_at) 回成 datetime 字符串，不能因此让索引停摆。"""
+        source = SqlActivitySource(
+            fetch_all=lambda sql, params: [{"n": 2, "m": "2026-11-29 02:59:14.000", "h": 123}]
+        )
+        expected = int(datetime(2026, 11, 29, 2, 59, 14, tzinfo=timezone.utc).timestamp())
+        self.assertEqual((2, expected, 123), source.fingerprint())
 
     def test_env_gate_is_off_by_default(self):
         import os
