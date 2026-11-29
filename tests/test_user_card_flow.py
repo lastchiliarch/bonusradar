@@ -82,7 +82,16 @@ class UserCardFlowTest(HarnessTestCase):
 
     def test_binding_a_card_does_not_send_email(self) -> None:
         """绑卡只写库；命中推送是独立的离线任务。"""
-        self.h.create_online_activity()
+        self.h.import_activities(
+            [
+                {
+                    "id": 1,
+                    "title": "建行满1000减50",
+                    "start_time": 1_800_000_000,
+                    "end_time": 1_800_086_400,
+                }
+            ]
+        )
         response = self.h.client.post(
             "/api/user/cards", json={"product_code": "hsbc_hk_pulse", "nickname": "主力卡"}
         )

@@ -184,45 +184,6 @@ FROM activity_rejected ORDER BY id DESC LIMIT 20;
 可见性窗口：写库只改 MySQL，索引按 `ACTIVITY_RELOAD_INTERVAL_SECONDS`（默认 30s）轮询追平；
 公共页同理。要立刻看到，单 worker 重启进程即可。
 
-### 从旧表切到新表（一次性）
-
-旧表的写入/审核流程已删除，历史在线活动只能通过下面的回填工具一次性搬进新表
-（**复用旧 id**，带 `raw_json.bridge="legacy_wool"` 标记）：
-
-```bash
-# 1) 先看会同步多少条、有没有 id 撞车
-python -m app.main sync-legacy-activities --dry-run
-
-# 2) 真回填（幂等，可重复跑）
-python -m app.main sync-legacy-activities
-
-# 3) 验证公共页已经切到新表（新表有行后 auto 自动切）
-curl -s "$APP_BASE_URL/api/activities?page=1&page_size=1" | head -c 300
-```
-
-桥接规则（重要）：
-
-* 新表行 id = 旧活动 id，所以旧详情链接不需要改；
-* 新表里已有 **非桥接行**（运营用 `import-activities` 导入的）时，同 id 的旧活动
-  **跳过并打 `activity.bridge.conflict` 日志**，绝不覆盖运营数据——迁移期请给导入数据
-  留出与旧表不重叠的 id 段；
-* 回填失败只记日志，不影响其它活动；
-* 旧表没有可信地区码，桥接行的 `regions` / `issue_regions` 一律 `["ALL"]`（宁可多匹配），
-  需要地区精度就用 `import-activities` 重新录。
-
-公共页数据源开关（`ACTIVITY_PUBLIC_SOURCE`）：
-
-| 值 | 行为 |
-|---|---|
-| `auto`（默认） | 新表有数据就读新表，否则回退旧 `wool_activities` |
-| `activity` | 强制读新表 |
-| `legacy` | 强制读旧表（新表出问题时的回滚开关） |
-
-两套 id 空间不同，只按整表切换、不按 id 混读。切到新表后，旧表的详情链接会 404 属于预期。
-
-注意「可见」和「可匹配」是两个开关：公共页看 `ACTIVITY_PUBLIC_SOURCE`；用户匹配还需要
-`ACTIVITY_INDEX_ENABLED=1`（否则索引不轮询，`/api/activity-index/matches` 一直 503，前端停留在旧匹配兜底）。
-
 ## 6. "我想要这张卡"队列
 
 ```sql

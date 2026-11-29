@@ -176,24 +176,6 @@ class PublicActivityReadTest(HarnessTestCase):
         self.assertEqual([], listing.json()["items"])
         self.assertEqual(404, self.h.client.get("/api/activities/5").status_code)
 
-    def test_empty_new_table_falls_back_to_legacy(self) -> None:
-        """切流是整表切换：新表没数据时公共页仍读旧表，行为不变。"""
-        self.assertEqual("legacy", self.h.activity_service.public_activity_source())
-        online = self.h.create_online_activity()
-        body = self.h.client.get("/api/activities").json()
-        self.assertEqual(1, body["total"])
-        self.assertEqual(online.id, body["items"][0]["id"])
-        self.assertIn("summary", body["items"][0])
-
-    def test_new_table_takes_over_completely(self) -> None:
-        """新表有数据后不再混读旧表，避免两套 id 串活动。"""
-        legacy = self.h.create_online_activity()
-        self.import_rows([activity_row(legacy.id, title="新表活动")])
-        self.assertEqual("activity", self.h.activity_service.public_activity_source())
-        body = self.h.client.get("/api/activities").json()
-        self.assertEqual(1, body["total"])
-        self.assertEqual("新表活动", body["items"][0]["title"])
-
 
 if __name__ == "__main__":
     unittest.main()

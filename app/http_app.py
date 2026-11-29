@@ -3,11 +3,8 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-import hashlib
-import hmac
 import json
 import os
-from urllib.parse import urlencode
 import uuid
 from pathlib import Path
 from typing import Any
@@ -25,11 +22,9 @@ from .auth_service import (
     DuplicateUsernameError,
 )
 from .email_validation import EmailValidationError
-from .file_storage import FileStorage, StoredFile, build_file_storage_from_env
 from .logging_config import configure_logging, get_logger
 from .models import (
     AccountStatus,
-    LifecycleStatus,
 )
 from .rate_limit import SlidingWindowRateLimiter
 from .regions import region_payload
@@ -175,7 +170,6 @@ def create_app(
     resend_webhook_service: ResendWebhookService | None = None,
     auth_service: AuthService | None = None,
     card_catalog_service: CardCatalogService | None = None,
-    file_storage: FileStorage | None = None,
     activity_detail_rate_limit: int | None = None,
     activity_reloader: Any = None,
 ) -> FastAPI:
@@ -199,10 +193,6 @@ def create_app(
             user_card_service.account_service = account_service
 
     static_dir = Path(__file__).with_name("static")
-    file_storage_root = Path(__file__).resolve().parents[1] / "storage"
-    file_storage = file_storage or build_file_storage_from_env(file_storage_root)
-    file_signing_secret = os.getenv("FILE_URL_SIGNING_SECRET", "dev-insecure-file-signing-secret").encode("utf-8")
-    file_url_ttl_seconds = max(60, int(os.getenv("FILE_URL_TTL_SECONDS", "900")))
 
     @asynccontextmanager
     async def lifespan(app_instance):
@@ -238,7 +228,6 @@ def create_app(
     app.state.account_service = account_service
     app.state.resend_webhook_service = resend_webhook_service
     app.state.auth_service = auth_service
-    app.state.file_storage = file_storage
     app.state.activity_reloader = activity_reloader
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
@@ -487,40 +476,6 @@ def create_app(
         )
         return context, len(holdings.items)
 
-    def require_file_asset_repository():
-        if not hasattr(service.repository, "create_file_asset"):
-            raise ValidationError("file asset repository is not configured")
-        return service.repository
-
-    def build_file_signature(*, asset_id: int, expires_at: int, disposition: str) -> str:
-        payload = f"{asset_id}:{expires_at}:{disposition}".encode("utf-8")
-        return hmac.new(file_signing_secret, payload, hashlib.sha256).hexdigest()
-
-    def build_signed_file_url(request: Request, *, asset_id: int, disposition: str) -> str:
-        expires_at = int(datetime.now(timezone.utc).timestamp()) + file_url_ttl_seconds
-        query = urlencode(
-            {
-                "expires": str(expires_at),
-                "disposition": disposition,
-                "signature": build_file_signature(
-                    asset_id=asset_id, expires_at=expires_at, disposition=disposition
-                ),
-            }
-        )
-        return f"{str(request.base_url).rstrip('/')}/api/files/{asset_id}/content?{query}"
-
-    def serialize_activity_payload(request: Request, activity, *, audience: str) -> dict[str, Any]:
-        if audience == "public":
-            payload = activity.to_public_dict()
-        else:
-            payload = activity.to_member_dict()
-        if activity.image_asset_id:
-            payload["image_preview_url"] = build_signed_file_url(request, asset_id=activity.image_asset_id, disposition="inline")
-            payload["image_download_url"] = build_signed_file_url(
-                request, asset_id=activity.image_asset_id, disposition="attachment"
-            )
-        return payload
-
     # ------------------------------------------------------------------
     # meta
     # ------------------------------------------------------------------
@@ -755,30 +710,16 @@ def create_app(
             if account is not None and account.status == int(AccountStatus.ACTIVE)
             else "public"
         )
-        # 数据源整表切换：新表有数据时不再读旧表（两套 id 空间不同，混读会串活动）
-        if service.public_activity_source() == "activity":
-            row = service.find_public_activity_row(activity_id)
-            if row is None:
-                raise ActivityNotFoundError(PUBLIC_ACTIVITY_NOT_FOUND_MESSAGE)
-            return service.serialize_activity_row(row, audience=audience)
-
-        activity = service.get_visible_activity(activity_id)
-        return serialize_activity_payload(request, activity, audience=audience)
+        row = service.find_public_activity_row(activity_id)
+        if row is None:
+            raise ActivityNotFoundError(PUBLIC_ACTIVITY_NOT_FOUND_MESSAGE)
+        return service.serialize_activity_row(row, audience=audience)
 
     @app.get("/api/activities")
     async def list_public_activities(request: Request) -> dict[str, Any]:
         query = ActivityQueryRequest.model_validate(dict(request.query_params))
         payload = query.model_dump(exclude_none=True)
-        payload["lifecycle_status"] = int(LifecycleStatus.ONLINE)
-        if service.public_activity_source() == "activity":
-            return service.list_public_activity_rows(payload)
-        result = service.list_activities(payload)
-        return {
-            "items": [serialize_activity_payload(request, item, audience="public") for item in result.items],
-            "total": result.total,
-            "page": result.page,
-            "page_size": result.page_size,
-        }
+        return service.list_public_activity_rows(payload)
 
     # ------------------------------------------------------------------
     # user cards
@@ -833,42 +774,6 @@ def create_app(
     async def list_user_card_catalog(request: Request) -> dict[str, Any]:
         query = CardProductQueryRequest.model_validate(dict(request.query_params))
         return user_card_service.list_catalog(query.model_dump(exclude_none=True)).to_dict()
-
-    @app.get("/api/files/{asset_id}/content", name="serve_file_asset")
-    async def serve_file_asset(
-        asset_id: int,
-        request: Request,
-        expires: int,
-        disposition: str,
-        signature: str,
-    ):
-        if disposition not in {"inline", "attachment"}:
-            raise ValidationError("invalid file disposition")
-        now_ts = int(datetime.now(timezone.utc).timestamp())
-        if expires < now_ts:
-            raise AuthorizationError("FILE_URL_EXPIRED", "file url expired")
-        expected_signature = build_file_signature(asset_id=asset_id, expires_at=expires, disposition=disposition)
-        if not hmac.compare_digest(signature, expected_signature):
-            raise AuthorizationError("FILE_URL_INVALID", "file url signature is invalid")
-        asset = require_file_asset_repository().get_file_asset(asset_id)
-        if asset is None:
-            raise ActivityNotFoundError(f"file asset {asset_id} not found")
-        content = file_storage.read_bytes(
-            StoredFile(
-                backend=asset.storage_backend,
-                bucket_name=asset.bucket_name,
-                object_key=asset.object_key,
-            )
-        )
-        filename = Path(asset.original_filename).name or f"asset-{asset.id}"
-        headers = {
-            "Content-Disposition": f'{disposition}; filename="{filename}"',
-            "Cache-Control": "private, max-age=60",
-            "ETag": asset.md5_hex,
-        }
-        from fastapi import Response
-
-        return Response(content=content, media_type=asset.content_type, headers=headers)
 
     # ------------------------------------------------------------------
     # pages

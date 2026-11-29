@@ -67,62 +67,6 @@ CREATE TABLE IF NOT EXISTS `card_requests` (
   KEY `idx_card_requests_status` (`status`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `wool_activities` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `title` VARCHAR(255) NOT NULL,
-  `summary` TEXT DEFAULT NULL,
-  `content` LONGTEXT DEFAULT NULL,
-  `source_url` TEXT DEFAULT NULL,
-  `deep_link` TEXT DEFAULT NULL,
-  `landing_page_url` TEXT DEFAULT NULL,
-  `image_url` TEXT DEFAULT NULL,
-  `image_asset_id` BIGINT UNSIGNED DEFAULT NULL,
-  `activity_type` VARCHAR(32) NOT NULL DEFAULT 'bank',
-  `event_type_code` VARCHAR(32) NOT NULL,
-  `issuer_bank_code` VARCHAR(64) NOT NULL,
-  `issuer_bank_name` VARCHAR(128) DEFAULT NULL,
-  `country_code` VARCHAR(8) DEFAULT NULL,
-  `region_code` VARCHAR(32) DEFAULT NULL,
-  `card_network_code` VARCHAR(32) DEFAULT NULL,
-  `card_type_restriction` VARCHAR(32) DEFAULT NULL,
-  `card_level_requirement` VARCHAR(64) DEFAULT NULL,
-  `source_type` VARCHAR(64) DEFAULT NULL,
-  `reward_detail` TEXT DEFAULT NULL,
-  `estimated_value_amount` DECIMAL(12,2) DEFAULT NULL,
-  `participation_condition` TEXT DEFAULT NULL,
-  `participation_steps` TEXT DEFAULT NULL,
-  `risk_tip` TEXT DEFAULT NULL,
-  `value_score` TINYINT DEFAULT NULL,
-  `urgency_level_code` VARCHAR(16) NOT NULL,
-  `tags` VARCHAR(255) DEFAULT NULL,
-  `submission_source` VARCHAR(16) NOT NULL DEFAULT 'admin',
-  `start_at` DATETIME(3) NOT NULL,
-  `end_at` DATETIME(3) NOT NULL,
-  `lifecycle_status` SMALLINT NOT NULL,
-  `verification_status` SMALLINT NOT NULL,
-  `review_note` TEXT DEFAULT NULL,
-  `created_by` VARCHAR(64) NOT NULL,
-  `reviewed_by` VARCHAR(64) DEFAULT NULL,
-  `published_at` DATETIME(3) DEFAULT NULL,
-  `offline_at` DATETIME(3) DEFAULT NULL,
-  `deleted_at` DATETIME(3) DEFAULT NULL,
-  `created_at` DATETIME(3) NOT NULL,
-  `updated_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  KEY `idx_wool_activities_status` (`lifecycle_status`, `end_at`),
-  KEY `idx_wool_activities_issuer` (`issuer_bank_code`, `lifecycle_status`),
-  KEY `idx_wool_activities_created_by` (`created_by`, `updated_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `activity_cards` (
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `product_code` VARCHAR(64) NOT NULL,
-  PRIMARY KEY (`activity_id`, `product_code`),
-  KEY `idx_activity_cards_product` (`product_code`),
-  CONSTRAINT `fk_activity_cards_activity` FOREIGN KEY (`activity_id`) REFERENCES `wool_activities` (`id`),
-  CONSTRAINT `fk_activity_cards_product` FOREIGN KEY (`product_code`) REFERENCES `card_products` (`code`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `activity_id` BIGINT UNSIGNED NOT NULL,
   `user_id` VARCHAR(64) NOT NULL,
@@ -130,23 +74,6 @@ CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `sent_at` DATETIME(3) NOT NULL,
   PRIMARY KEY (`activity_id`, `user_id`),
   KEY `idx_index_push_user` (`user_id`, `sent_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `file_assets` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `storage_backend` VARCHAR(16) NOT NULL,
-  `bucket_name` VARCHAR(128) DEFAULT NULL,
-  `object_key` VARCHAR(512) NOT NULL,
-  `file_category` VARCHAR(32) NOT NULL,
-  `original_filename` VARCHAR(255) NOT NULL,
-  `content_type` VARCHAR(128) NOT NULL,
-  `size_bytes` BIGINT NOT NULL,
-  `md5_hex` CHAR(32) NOT NULL,
-  `created_by` VARCHAR(255) DEFAULT NULL,
-  `created_at` DATETIME(3) NOT NULL,
-  `updated_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uniq_file_assets_object_key` (`object_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `users` (
@@ -252,7 +179,7 @@ CREATE TABLE IF NOT EXISTS `auth_sessions` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------------------------------------------------------------------------
--- 活动检索模型（新格式，不迁移 old wool_activities 的历史数据）
+-- 活动检索模型（唯一活动表；旧 wool_activities / activity_cards 已下线）
 --
 -- 地区的三个 JSON 列对应三个不同的约束主体，不可互换：
 --   issue_regions    = 卡在哪发（约束卡）
@@ -375,26 +302,6 @@ MYSQL_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
         "nickname",
         "ALTER TABLE `card_requests` ADD COLUMN `nickname` VARCHAR(64) DEFAULT NULL AFTER `input_text`",
     ),
-    (
-        "wool_activities",
-        "card_network_code",
-        "ALTER TABLE `wool_activities` ADD COLUMN `card_network_code` VARCHAR(32) DEFAULT NULL AFTER `region_code`",
-    ),
-    (
-        "wool_activities",
-        "card_type_restriction",
-        "ALTER TABLE `wool_activities` ADD COLUMN `card_type_restriction` VARCHAR(32) DEFAULT NULL AFTER `card_network_code`",
-    ),
-    (
-        "wool_activities",
-        "card_level_requirement",
-        "ALTER TABLE `wool_activities` ADD COLUMN `card_level_requirement` VARCHAR(64) DEFAULT NULL AFTER `card_type_restriction`",
-    ),
-    (
-        "wool_activities",
-        "source_type",
-        "ALTER TABLE `wool_activities` ADD COLUMN `source_type` VARCHAR(64) DEFAULT NULL AFTER `card_level_requirement`",
-    ),
 )
 
 MYSQL_COLUMN_DROPS: tuple[tuple[str, str], ...] = (
@@ -403,13 +310,6 @@ MYSQL_COLUMN_DROPS: tuple[tuple[str, str], ...] = (
     ("user_cards", "opened_at"),
     # 投稿/审核功能已移除：提交权限字段不再使用
     ("users", "activity_submission_permission"),
-    # 领奖提醒功能已整体移除
-    ("wool_activities", "claim_reminder_enabled"),
-    ("wool_activities", "claim_delay_days"),
-    ("wool_activities", "claim_release_time"),
-    ("wool_activities", "claim_notify_at"),
-    ("wool_activities", "claim_starts_at"),
-    ("wool_activities", "claim_note"),
 )
 
 MYSQL_TABLE_DROPS: tuple[str, ...] = (
@@ -420,4 +320,8 @@ MYSQL_TABLE_DROPS: tuple[str, ...] = (
     "activity_push_dispatches",
     # 投稿/审核流程已移除，状态流水表不再使用
     "wool_activity_status_logs",
+    # 旧活动表 / 挂卡表 / 文件资产表整体下线
+    "activity_cards",
+    "wool_activities",
+    "file_assets",
 )

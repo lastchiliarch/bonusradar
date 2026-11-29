@@ -31,13 +31,13 @@ wool_activities(... , issuer_bank_code, ...)   -- 不含任何卡维度字段
 activity_cards(activity_id FK, product_code FK, PRIMARY KEY(activity_id, product_code))
 ```
 
-辅助表：`file_assets`，以及账号/鉴权/邮件相关表。完整 DDL 见 `docs/mysql-schema.sql`（源码在 `app/mysql_schema.py`）。
+辅助表：账号/鉴权/邮件相关表。完整 DDL 见 `docs/mysql-schema.sql`（源码在 `app/mysql_schema.py`）。
 
 ## 3. 匹配（历史说明）
 
 > 下面这段 SQL 描述的是旧 `wool_activities` 的卡交集匹配，**已不再用于线上匹配**：
 > 匹配改走 `activity` 表 + tantivy 索引（`app/activity_matcher.py`），旧链路已删除。
-> 旧表只保留历史数据，不再有写入/审核流程。
+> 旧活动表 `wool_activities` / `activity_cards` 已整体删除；本文的旧模型部分只作历史参考。
 
 ```sql
 SELECT DISTINCT a.*

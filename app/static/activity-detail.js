@@ -161,7 +161,7 @@ async function loadActivityCardNameMap() {
   return map;
 }
 
-// 「适用卡限制」= 真实挂的卡（activity_cards）+ 卡组织 / 卡种 / 等级限制标签
+// 「适用卡限制」= 活动挂的卡（product_ids）+ 卡组织 / 卡种 / 等级限制标签
 async function renderCardRule(activity) {
   const names = await loadActivityCardNameMap();
   const parts = [];

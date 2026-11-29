@@ -209,10 +209,11 @@ WHERE a.lifecycle_status = 130
 > 历史方案（单字段 `regions` + 一列 `region_semantics`）已废弃：它在 9 条真实活动 × 7 个
 > 画像上产生 3 处错误（2 处漏报异地办卡、1 处误报跨城代充），三主体方案 0 处。
 
-### 5.3 表结构：新表 `activity`，**不迁移旧数据**
+### 5.3 表结构：只有新表 `activity`
 
-已确认：**不做 `wool_activities` → `activity` 的数据迁移，直接启用新格式。**
-历史活动留在旧表只读，新表是唯一写入源。
+旧 `wool_activities` / `activity_cards` 已整体删除。活动只通过
+`python -m app.main import-activities` 写入新表；历史在线活动在删除前已一次性回填
+（备份见 `backups/`）。新表是唯一写入源，也是公共页与匹配的唯一数据源。
 
 DDL 在 `app/mysql_schema.py`（`CREATE TABLE activity` / `activity_rejected`），
 `docs/mysql-schema.sql` 同步。关键列：
@@ -456,10 +457,8 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 详情页的单条接口除 `matched` 外还返回 `in_index`，用来区分「已入库活动」和「历史活动」。
 用户没填资料时详情页会显示 `region_missing` / `issue_region_missing` 的放宽提示。
 
-> 迁移期注意：两套 id 空间不同，公共页按**整表**切换数据源（`ACTIVITY_PUBLIC_SOURCE=auto|activity|legacy`），
-> 不按 id 混读。历史数据用 `sync-legacy-activities` 回填（复用旧 id、带 bridge 标记），
-> 所以旧详情链接不会断；但运营导入的新表行如果和旧活动撞 id，回填会跳过并打
-> `activity.bridge.conflict`，导入时请规划好 id 段。投稿/审核/上下线流程已整体移除。
+> 旧表、投稿/审核/上下线、双写桥、`ACTIVITY_PUBLIC_SOURCE` 开关均已删除。
+> 公共页与匹配只读 `activity` 表；历史数据已在删除旧表前回填（复用旧 id）。
 
 ## 7. 实施路线
 
@@ -481,7 +480,7 @@ ACTIVITY_RELOAD_JITTER_SECONDS=5      # 缺省 interval/6
 |---|---|---|---|
 | 8 | `app/activity_import.py` + `main.py import-activities` | 校验 → upsert，不合格行落 `activity_rejected` | ✅ |
 | 9 | `app/activity_public.py` | 新表行 → 公共活动 payload（旧形状，前端零改动） | ✅ |
-| 10 | `app/http_app.py` + `ACTIVITY_PUBLIC_SOURCE` | 公共列表/详情整表切源，`legacy` 可回滚 | ✅ |
+| 10 | `app/http_app.py` | 公共列表/详情只读 `activity` 表（旧表与回滚开关已删除） | ✅ |
 
 验收：附录 A/B 的 456 个对上，precision ≥ 95%，recall ≥ 现状。
 

@@ -10,31 +10,24 @@ from typing import Any
 from .models import (
     Account,
     AccountStatus,
-    Activity,
-    ActivityListQuery,
-    ActivityListResult,
     AuthSession,
     CardProduct,
     CardProductListQuery,
     CardProductListResult,
     CardRequest,
     CreateAccountCommand,
-    CreateActivityCommand,
     CreateAuthSessionCommand,
     CreateCardProductCommand,
     CreateCardRequestCommand,
     CreateIssuerCommand,
     CreateUserCardCommand,
     EmailSendLog,
-    FileAsset,
     Issuer,
-    LifecycleStatus,
     UpdateAccountCommand,
     UpdateUserCardCommand,
     UserCard,
     UserCardListQuery,
     UserCardListResult,
-    VerificationStatus,
     parse_datetime,
     utc_now,
 )
@@ -53,26 +46,6 @@ from .repository import (
     UserCardRepository,
 )
 
-
-ACTIVITY_COLUMNS = """
-  id, title, summary, content, source_url, deep_link, landing_page_url, image_url, image_asset_id,
-  activity_type, event_type_code, issuer_bank_code, issuer_bank_name, country_code, region_code,
-  card_network_code, card_type_restriction, card_level_requirement, source_type,
-  reward_detail, estimated_value_amount, participation_condition, participation_steps, risk_tip,
-  value_score, urgency_level_code, tags, submission_source, start_at, end_at, lifecycle_status,
-  verification_status, review_note, created_by, reviewed_by, published_at, offline_at, deleted_at,
-  created_at, updated_at
-"""
-
-ACTIVITY_INSERT_COLUMNS = """
-  title, summary, content, source_url, deep_link, landing_page_url, image_url, image_asset_id,
-  activity_type, event_type_code, issuer_bank_code, issuer_bank_name, country_code, region_code,
-  card_network_code, card_type_restriction, card_level_requirement, source_type,
-  reward_detail, estimated_value_amount, participation_condition, participation_steps, risk_tip,
-  value_score, urgency_level_code, tags, submission_source, start_at, end_at, lifecycle_status,
-  verification_status, review_note, created_by, reviewed_by, published_at, offline_at, deleted_at,
-  created_at, updated_at
-"""
 
 #: 新 activity 表的列（写入 / 读取共用，顺序即 INSERT 顺序）
 ACTIVITY_ROW_COLUMNS: tuple[str, ...] = (
@@ -253,158 +226,6 @@ class MySQLRepository(
     # activities
     # ------------------------------------------------------------------
 
-    def create_activity(self, command: CreateActivityCommand) -> Activity:
-        now = utc_now()
-        payload = asdict(command)
-        card_codes = payload.pop("card_codes", [])
-        payload.update(
-            {
-                "lifecycle_status": int(LifecycleStatus.PENDING_REVIEW),
-                "verification_status": int(VerificationStatus.PENDING),
-                "review_note": None,
-                "reviewed_by": None,
-                "published_at": None,
-                "offline_at": None,
-                "deleted_at": None,
-                "created_at": now,
-                "updated_at": now,
-            }
-        )
-        columns = [column.strip() for column in ACTIVITY_INSERT_COLUMNS.replace("\n", " ").split(",") if column.strip()]
-        placeholders = ", ".join(["%s"] * len(columns))
-        activity_id = self._execute(
-            f"INSERT INTO wool_activities ({', '.join(columns)}) VALUES ({placeholders})",
-            [payload.get(column) for column in columns],
-        )
-        self._replace_activity_cards(activity_id, card_codes)
-        self._commit()
-        activity = self.get_activity(activity_id)
-        assert activity is not None
-        return activity
-
-    def get_activity(self, activity_id: int) -> Activity | None:
-        row = self._fetch_one(f"SELECT {ACTIVITY_COLUMNS} FROM wool_activities WHERE id = %s", (activity_id,))
-        return None if row is None else self._to_activity(row)
-
-    def update_status(
-        self,
-        activity_id: int,
-        lifecycle_status: int,
-        verification_status: int | None,
-        review_note: str | None,
-        reviewed_by: str | None,
-        published_at: datetime | None,
-        offline_at: datetime | None,
-        deleted_at: datetime | None,
-        updated_at: datetime,
-    ) -> Activity:
-        assignments = ["lifecycle_status = %s", "updated_at = %s"]
-        values: list[Any] = [lifecycle_status, updated_at]
-        if verification_status is not None:
-            assignments.append("verification_status = %s")
-            values.append(verification_status)
-        if review_note is not None:
-            assignments.append("review_note = %s")
-            values.append(review_note)
-        if reviewed_by is not None:
-            assignments.append("reviewed_by = %s")
-            values.append(reviewed_by)
-        if published_at is not None:
-            assignments.append("published_at = %s")
-            values.append(published_at)
-        if offline_at is not None:
-            assignments.append("offline_at = %s")
-            values.append(offline_at)
-        if deleted_at is not None:
-            assignments.append("deleted_at = %s")
-            values.append(deleted_at)
-        values.append(activity_id)
-        self._execute(f"UPDATE wool_activities SET {', '.join(assignments)} WHERE id = %s", values)
-        self._commit()
-        activity = self.get_activity(activity_id)
-        if activity is None:
-            raise KeyError(f"activity {activity_id} not found")
-        return activity
-
-    def list_activities(self, query: ActivityListQuery) -> ActivityListResult:
-        where = ["1 = 1"]
-        values: list[Any] = []
-        if query.lifecycle_status is not None:
-            where.append("a.lifecycle_status = %s")
-            values.append(int(query.lifecycle_status))
-        if query.verification_status is not None:
-            where.append("a.verification_status = %s")
-            values.append(int(query.verification_status))
-        if query.activity_type:
-            where.append("a.activity_type = %s")
-            values.append(query.activity_type)
-        if query.issuer_bank_code:
-            where.append("a.issuer_bank_code = %s")
-            values.append(query.issuer_bank_code)
-        if query.event_type_code:
-            where.append("a.event_type_code = %s")
-            values.append(query.event_type_code)
-        if query.created_by:
-            where.append("a.created_by = %s")
-            values.append(query.created_by)
-        if query.ends_before is not None:
-            where.append("a.end_at <= %s")
-            values.append(query.ends_before)
-        if query.card_code:
-            where.append("EXISTS (SELECT 1 FROM activity_cards ac WHERE ac.activity_id = a.id AND ac.product_code = %s)")
-            values.append(query.card_code)
-        if query.card_network_code:
-            # 卡组织筛选：活动声明的卡组织限制，或挂在的卡里出现该卡组织的卡。
-            where.append(
-                "(a.card_network_code = %s OR EXISTS ("
-                "SELECT 1 FROM activity_cards ac JOIN card_products cp ON cp.code = ac.product_code "
-                "WHERE ac.activity_id = a.id AND cp.network_code = %s))"
-            )
-            values.extend([query.card_network_code, query.card_network_code])
-        if query.keyword:
-            where.append("(a.title LIKE %s OR a.summary LIKE %s)")
-            keyword = f"%{query.keyword.strip()}%"
-            values.extend([keyword, keyword])
-        where_sql = " AND ".join(where)
-        total_row = self._fetch_one(
-            f"SELECT COUNT(*) AS total FROM wool_activities a WHERE {where_sql}", values
-        )
-        total = int(total_row["total"]) if total_row else 0
-        offset = (query.page - 1) * query.page_size
-        rows = self._fetch_all(
-            f"""
-            SELECT {ACTIVITY_COLUMNS} FROM wool_activities a
-            WHERE {where_sql}
-            ORDER BY a.updated_at DESC, a.id DESC
-            LIMIT %s OFFSET %s
-            """,
-            [*values, query.page_size, offset],
-        )
-        return ActivityListResult(
-            items=self._to_activities(rows),
-            total=total,
-            page=query.page,
-            page_size=query.page_size,
-        )
-
-    def list_online_activities(self) -> list[Activity]:
-        rows = self._fetch_all(
-            f"""
-            SELECT {ACTIVITY_COLUMNS} FROM wool_activities
-            WHERE lifecycle_status = %s
-            ORDER BY end_at ASC, value_score DESC, id DESC
-            """,
-            (int(LifecycleStatus.ONLINE),),
-        )
-        return self._to_activities(rows)
-
-    def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
-        self._replace_activity_cards(activity_id, card_codes)
-
-    # ------------------------------------------------------------------
-    # 新 activity 表
-    # ------------------------------------------------------------------
-
     def count_activity_rows(self) -> int:
         row = self._fetch_one("SELECT COUNT(*) AS total FROM activity") or {"total": 0}
         return int(row["total"])
@@ -525,78 +346,6 @@ class MySQLRepository(
             ),
         )
         self._commit()
-
-    def list_activity_cards(self, activity_id: int) -> list[str]:
-        rows = self._fetch_all(
-            "SELECT product_code FROM activity_cards WHERE activity_id = %s ORDER BY product_code",
-            (activity_id,),
-        )
-        return [row["product_code"] for row in rows]
-
-    def create_file_asset(
-        self,
-        *,
-        storage_backend: str,
-        bucket_name: str | None,
-        object_key: str,
-        file_category: str,
-        original_filename: str,
-        content_type: str,
-        size_bytes: int,
-        md5_hex: str,
-        created_by: str | None,
-        created_at: datetime,
-        updated_at: datetime,
-    ) -> FileAsset:
-        asset_id = self._execute(
-            """
-            INSERT INTO file_assets
-              (storage_backend, bucket_name, object_key, file_category, original_filename, content_type,
-               size_bytes, md5_hex, created_by, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                storage_backend,
-                bucket_name,
-                object_key,
-                file_category,
-                original_filename,
-                content_type,
-                size_bytes,
-                md5_hex,
-                created_by,
-                created_at,
-                updated_at,
-            ),
-        )
-        self._commit()
-        asset = self.get_file_asset(asset_id)
-        if asset is None:
-            raise KeyError(f"file asset {asset_id} not found")
-        return asset
-
-    def get_file_asset(self, asset_id: int) -> FileAsset | None:
-        row = self._fetch_one("SELECT * FROM file_assets WHERE id = %s", (asset_id,))
-        if row is None:
-            return None
-        return FileAsset(
-            id=row["id"],
-            storage_backend=row["storage_backend"],
-            bucket_name=row["bucket_name"],
-            object_key=row["object_key"],
-            file_category=row["file_category"],
-            original_filename=row["original_filename"],
-            content_type=row["content_type"],
-            size_bytes=int(row["size_bytes"]),
-            md5_hex=row["md5_hex"],
-            created_by=row["created_by"],
-            created_at=parse_datetime(row["created_at"]),
-            updated_at=parse_datetime(row["updated_at"]),
-        )
-
-    # ------------------------------------------------------------------
-    # catalog
-    # ------------------------------------------------------------------
 
     def upsert_issuer(self, command: CreateIssuerCommand) -> Issuer:
         now = utc_now()
@@ -1134,49 +883,6 @@ class MySQLRepository(
     # ------------------------------------------------------------------
     # conversions
     # ------------------------------------------------------------------
-
-    def _replace_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
-        self._execute("DELETE FROM activity_cards WHERE activity_id = %s", (activity_id,))
-        unique_codes = list(dict.fromkeys(card_codes or []))
-        for code in unique_codes:
-            self._execute(
-                "INSERT INTO activity_cards (activity_id, product_code) VALUES (%s, %s)",
-                (activity_id, code),
-            )
-
-    def _to_activity(self, row: dict[str, Any], card_codes: list[str] | None = None) -> Activity:
-        payload = dict(row)
-        payload["estimated_value_amount"] = (
-            float(payload["estimated_value_amount"]) if payload.get("estimated_value_amount") is not None else None
-        )
-        payload["card_codes"] = (
-            self.list_activity_cards(payload["id"]) if card_codes is None else card_codes
-        )
-        return Activity(**payload)
-
-    def _to_activities(self, rows: list[dict[str, Any]]) -> list[Activity]:
-        """批量转 Activity：一次取完整页的 card_codes（消灭 N+1）。"""
-
-        cards = self.list_activity_cards_many([row["id"] for row in rows])
-        return [self._to_activity(row, cards.get(row["id"], [])) for row in rows]
-
-    def list_activity_cards_many(self, activity_ids: list[int]) -> dict[int, list[str]]:
-        if not activity_ids:
-            return {}
-        unique_ids = list(dict.fromkeys(int(value) for value in activity_ids))
-        placeholders = ", ".join(["%s"] * len(unique_ids))
-        rows = self._fetch_all(
-            f"""
-            SELECT activity_id, product_code FROM activity_cards
-            WHERE activity_id IN ({placeholders})
-            ORDER BY activity_id, product_code
-            """,
-            unique_ids,
-        )
-        grouped: dict[int, list[str]] = {activity_id: [] for activity_id in unique_ids}
-        for row in rows:
-            grouped.setdefault(int(row["activity_id"]), []).append(row["product_code"])
-        return grouped
 
     def _to_issuer(self, row: dict[str, Any]) -> Issuer:
         return Issuer(

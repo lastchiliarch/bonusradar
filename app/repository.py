@@ -6,23 +6,18 @@ from typing import Any
 
 from .models import (
     Account,
-    Activity,
-    ActivityListQuery,
-    ActivityListResult,
     AuthSession,
     CardProduct,
     CardProductListQuery,
     CardProductListResult,
     CardRequest,
     CreateAccountCommand,
-    CreateActivityCommand,
     CreateAuthSessionCommand,
     CreateCardProductCommand,
     CreateCardRequestCommand,
     CreateIssuerCommand,
     CreateUserCardCommand,
     EmailSendLog,
-    FileAsset,
     Issuer,
     UpdateAccountCommand,
     UpdateUserCardCommand,
@@ -33,39 +28,6 @@ from .models import (
 
 
 class ActivityRepository(ABC):
-    @abstractmethod
-    def create_activity(self, command: CreateActivityCommand) -> Activity:
-        raise NotImplementedError
-
-    @abstractmethod
-    def get_activity(self, activity_id: int) -> Activity | None:
-        raise NotImplementedError
-
-    @abstractmethod
-    def update_status(
-        self,
-        activity_id: int,
-        lifecycle_status: int,
-        verification_status: int | None,
-        review_note: str | None,
-        reviewed_by: str | None,
-        published_at: datetime | None,
-        offline_at: datetime | None,
-        deleted_at: datetime | None,
-        updated_at: datetime,
-    ) -> Activity:
-        raise NotImplementedError
-
-    @abstractmethod
-    def list_activities(self, query: ActivityListQuery) -> ActivityListResult:
-        raise NotImplementedError
-
-    @abstractmethod
-    def list_online_activities(self) -> list[Activity]:
-        raise NotImplementedError
-
-    # -- 新 activity 表（索引 + 公共页的数据源，与旧的 wool_activities 并存） --
-
     @abstractmethod
     def count_activity_rows(self) -> int:
         raise NotImplementedError
@@ -127,37 +89,6 @@ class ActivityRepository(ABC):
         self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
     ) -> None:
         raise NotImplementedError
-
-    @abstractmethod
-    def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
-        raise NotImplementedError
-
-    @abstractmethod
-    def list_activity_cards(self, activity_id: int) -> list[str]:
-        raise NotImplementedError
-
-    @abstractmethod
-    def create_file_asset(
-        self,
-        *,
-        storage_backend: str,
-        bucket_name: str | None,
-        object_key: str,
-        file_category: str,
-        original_filename: str,
-        content_type: str,
-        size_bytes: int,
-        md5_hex: str,
-        created_by: str | None,
-        created_at: datetime,
-        updated_at: datetime,
-    ) -> FileAsset:
-        raise NotImplementedError
-
-    @abstractmethod
-    def get_file_asset(self, asset_id: int) -> FileAsset | None:
-        raise NotImplementedError
-
 
 class CatalogRepository(ABC):
     @abstractmethod

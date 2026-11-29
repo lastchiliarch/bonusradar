@@ -1,8 +1,8 @@
 """把新 ``activity`` 表的行映射成公共活动 payload。
 
-公共页（``/activities`` 与 ``/activities/{id}``）在前端只认一套 JSON 形状。
-迁移期数据可能来自旧 ``wool_activities`` 或新 ``activity`` 表，这里负责把新表行
-伪装成旧形状，前端不需要改任何字段名。
+公共页（``/activities`` 与 ``/activities/{id}``）读新 ``activity`` 表；
+这里把新表行映射成前端一直在用的 payload 形状（历史 ``wool_activities`` 的字段名），
+这样公共页 JS 不需要跟着数据模型改。
 
 映射原则：
 * 只做展示派生，不改匹配语义（匹配只看 ``app/activity_matcher.py``）；
@@ -148,7 +148,6 @@ def to_public_activity(
         "deep_link": raw.get("deep_link"),
         "landing_page_url": raw.get("landing_page_url"),
         "image_url": raw.get("image_url"),
-        "image_asset_id": None,
         "activity_type": activity_type,
         "activity_type_label": ACTIVITY_TYPE_LABELS.get(activity_type, activity_type),
         "event_type_code": event_type_code,

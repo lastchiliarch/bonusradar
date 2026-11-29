@@ -98,14 +98,6 @@ class SchemaMigrationTest(unittest.TestCase):
                 "need_location_change",
             ],
             "card_requests": ["id", "user_id", "input_text", "nickname"],
-            "wool_activities": [
-                "id",
-                "region_code",
-                "card_network_code",
-                "card_type_restriction",
-                "card_level_requirement",
-                "source_type",
-            ],
         }
         connection = FakeConnection(tables)
         MySQLRepository(connection).ensure_schema()

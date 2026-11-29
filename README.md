@@ -3,8 +3,8 @@
 信用卡活动情报服务。当前仓库只保留一套卡数据模型与两个存储实现：
 
 - **卡目录即真相**：用户和活动都只能绑定 `card_products` 里已有的卡；不在目录里的卡走人工审核队列（`card_requests`）。
-- **匹配是集合交集**：`user_cards.product_code` ∩ `activity_cards.product_code`。
-- **两个存储实现**：MySQL（生产）+ 内存 Mock（测试）。SQLite 与归一化/召回/匹配物化相关代码已全部删除，详见 `docs/card-and-activity-model.md`。
+- **匹配走索引检索**：卡 ∩ 人所在地区 ∩ 发卡地，tantivy 内存索引（`app/activity_matcher.py`）。
+- **两个存储实现**：MySQL（生产）+ 内存 Mock（测试）。旧活动表、投稿/审核、领奖提醒、文件上传均已删除。
 
 ## 安装
 
@@ -50,7 +50,7 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 .venv/bin/python -m app.main seed-catalog
 ```
 
-种子数据在 `app/card_catalog_seed.py`（19 家发卡行、31 张常见卡）。上线前请按目标用户持卡情况继续补充。
+种子数据在 `app/card_catalog_seed.py`（27 家发卡行、45 张常见卡）。上线前请按目标用户持卡情况继续补充。
 
 **没有管理后台，也没有管理接口**：补卡、发活动、上下线和卡请求都直接改库（或走导入 CLI），
 常用 SQL 模板见 `docs/ops-runbook.md`。
@@ -89,6 +89,10 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 | POST | `/api/user/cards` | 绑卡 `{product_code, nickname?}` |
 | PUT | `/api/user/cards/{id}` | 改昵称 `{nickname}`（其他字段只读） |
 | POST | `/api/user/card-requests` | 提交"我想要这张卡"给运营 |
+| GET | `/api/activity-index/matches` | 按索引匹配活动（游标分页） |
+| GET | `/api/activity-index/matches/{id}` | 单条活动是否命中 |
+| GET | `/api/activities` | 公开活动列表（新表） |
+| GET | `/api/activities/{id}` | 公开活动详情（新表） |
 
 完整路由见 `app/http_app.py`。
 

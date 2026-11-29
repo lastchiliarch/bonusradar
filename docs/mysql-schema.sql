@@ -60,58 +60,6 @@ CREATE TABLE IF NOT EXISTS `card_requests` (
   KEY `idx_card_requests_status` (`status`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `wool_activities` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `title` VARCHAR(255) NOT NULL,
-  `summary` TEXT DEFAULT NULL,
-  `content` LONGTEXT DEFAULT NULL,
-  `source_url` TEXT DEFAULT NULL,
-  `deep_link` TEXT DEFAULT NULL,
-  `landing_page_url` TEXT DEFAULT NULL,
-  `image_url` TEXT DEFAULT NULL,
-  `image_asset_id` BIGINT UNSIGNED DEFAULT NULL,
-  `activity_type` VARCHAR(32) NOT NULL DEFAULT 'bank',
-  `event_type_code` VARCHAR(32) NOT NULL,
-  `issuer_bank_code` VARCHAR(64) NOT NULL,
-  `issuer_bank_name` VARCHAR(128) DEFAULT NULL,
-  `country_code` VARCHAR(8) DEFAULT NULL,
-  `region_code` VARCHAR(32) DEFAULT NULL,
-  `reward_detail` TEXT DEFAULT NULL,
-  `estimated_value_amount` DECIMAL(12,2) DEFAULT NULL,
-  `participation_condition` TEXT DEFAULT NULL,
-  `participation_steps` TEXT DEFAULT NULL,
-  `risk_tip` TEXT DEFAULT NULL,
-  `value_score` TINYINT DEFAULT NULL,
-  `urgency_level_code` VARCHAR(16) NOT NULL,
-  `tags` VARCHAR(255) DEFAULT NULL,
-  `submission_source` VARCHAR(16) NOT NULL DEFAULT 'admin',
-  `start_at` DATETIME(3) NOT NULL,
-  `end_at` DATETIME(3) NOT NULL,
-  `lifecycle_status` SMALLINT NOT NULL,
-  `verification_status` SMALLINT NOT NULL,
-  `review_note` TEXT DEFAULT NULL,
-  `created_by` VARCHAR(64) NOT NULL,
-  `reviewed_by` VARCHAR(64) DEFAULT NULL,
-  `published_at` DATETIME(3) DEFAULT NULL,
-  `offline_at` DATETIME(3) DEFAULT NULL,
-  `deleted_at` DATETIME(3) DEFAULT NULL,
-  `created_at` DATETIME(3) NOT NULL,
-  `updated_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  KEY `idx_wool_activities_status` (`lifecycle_status`, `end_at`),
-  KEY `idx_wool_activities_issuer` (`issuer_bank_code`, `lifecycle_status`),
-  KEY `idx_wool_activities_created_by` (`created_by`, `updated_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `activity_cards` (
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `product_code` VARCHAR(64) NOT NULL,
-  PRIMARY KEY (`activity_id`, `product_code`),
-  KEY `idx_activity_cards_product` (`product_code`),
-  CONSTRAINT `fk_activity_cards_activity` FOREIGN KEY (`activity_id`) REFERENCES `wool_activities` (`id`),
-  CONSTRAINT `fk_activity_cards_product` FOREIGN KEY (`product_code`) REFERENCES `card_products` (`code`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `activity_id` BIGINT UNSIGNED NOT NULL,
   `user_id` VARCHAR(64) NOT NULL,
@@ -119,23 +67,6 @@ CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `sent_at` DATETIME(3) NOT NULL,
   PRIMARY KEY (`activity_id`, `user_id`),
   KEY `idx_index_push_user` (`user_id`, `sent_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `file_assets` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `storage_backend` VARCHAR(16) NOT NULL,
-  `bucket_name` VARCHAR(128) DEFAULT NULL,
-  `object_key` VARCHAR(512) NOT NULL,
-  `file_category` VARCHAR(32) NOT NULL,
-  `original_filename` VARCHAR(255) NOT NULL,
-  `content_type` VARCHAR(128) NOT NULL,
-  `size_bytes` BIGINT NOT NULL,
-  `md5_hex` CHAR(32) NOT NULL,
-  `created_by` VARCHAR(255) DEFAULT NULL,
-  `created_at` DATETIME(3) NOT NULL,
-  `updated_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uniq_file_assets_object_key` (`object_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `users` (

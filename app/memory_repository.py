@@ -7,31 +7,24 @@ from typing import Any
 from .models import (
     Account,
     AccountStatus,
-    Activity,
-    ActivityListQuery,
-    ActivityListResult,
     AuthSession,
     CardProduct,
     CardProductListQuery,
     CardProductListResult,
     CardRequest,
     CreateAccountCommand,
-    CreateActivityCommand,
     CreateAuthSessionCommand,
     CreateCardProductCommand,
     CreateCardRequestCommand,
     CreateIssuerCommand,
     CreateUserCardCommand,
     EmailSendLog,
-    FileAsset,
     Issuer,
-    LifecycleStatus,
     UpdateAccountCommand,
     UpdateUserCardCommand,
     UserCard,
     UserCardListQuery,
     UserCardListResult,
-    VerificationStatus,
     utc_now,
 )
 from .repository import (
@@ -62,13 +55,10 @@ class MemoryRepository(
     """
 
     def __init__(self) -> None:
-        self.activities: dict[int, dict[str, Any]] = {}
         #: 新 activity 表（索引/公共页数据源），键是 id
         self.activity_rows: dict[int, dict[str, Any]] = {}
         self.activity_rejected_rows: list[dict[str, Any]] = []
         self.index_push_dispatches: set[tuple[int, str]] = set()
-        self.activity_cards: dict[int, list[str]] = {}
-        self.file_assets: dict[int, FileAsset] = {}
 
         self.issuers: dict[str, Issuer] = {}
         self.card_products: dict[str, CardProduct] = {}
@@ -82,118 +72,15 @@ class MemoryRepository(
 
         self.auth_sessions: dict[int, AuthSession] = {}
 
-        self._activity_seq = 1
         self._user_card_seq = 1
         self._card_request_seq = 1
         self._account_seq = 1
         self._email_log_seq = 1
         self._session_seq = 1
-        self._file_asset_seq = 1
 
     # ------------------------------------------------------------------
     # activities
     # ------------------------------------------------------------------
-
-    def create_activity(self, command: CreateActivityCommand) -> Activity:
-        now = utc_now()
-        payload = asdict(command)
-        card_codes = payload.pop("card_codes", [])
-        activity_id = self._activity_seq
-        self._activity_seq += 1
-        row = {
-            "id": activity_id,
-            **payload,
-            "lifecycle_status": int(LifecycleStatus.PENDING_REVIEW),
-            "verification_status": int(VerificationStatus.PENDING),
-            "review_note": None,
-            "reviewed_by": None,
-            "published_at": None,
-            "offline_at": None,
-            "deleted_at": None,
-            "created_at": now,
-            "updated_at": now,
-        }
-        self.activities[activity_id] = row
-        self.activity_cards[activity_id] = list(card_codes)
-        return self._to_activity(row)
-
-    def get_activity(self, activity_id: int) -> Activity | None:
-        row = self.activities.get(activity_id)
-        return None if row is None else self._to_activity(row)
-
-    def update_status(
-        self,
-        activity_id: int,
-        lifecycle_status: int,
-        verification_status: int | None,
-        review_note: str | None,
-        reviewed_by: str | None,
-        published_at: datetime | None,
-        offline_at: datetime | None,
-        deleted_at: datetime | None,
-        updated_at: datetime,
-    ) -> Activity:
-        row = self._must_activity_row(activity_id)
-        row["lifecycle_status"] = lifecycle_status
-        if verification_status is not None:
-            row["verification_status"] = verification_status
-        if review_note is not None:
-            row["review_note"] = review_note
-        if reviewed_by is not None:
-            row["reviewed_by"] = reviewed_by
-        if published_at is not None:
-            row["published_at"] = published_at
-        if offline_at is not None:
-            row["offline_at"] = offline_at
-        if deleted_at is not None:
-            row["deleted_at"] = deleted_at
-        row["updated_at"] = updated_at
-        return self._to_activity(row)
-
-    def list_activities(self, query: ActivityListQuery) -> ActivityListResult:
-        rows = list(self.activities.values())
-        if query.lifecycle_status is not None:
-            rows = [row for row in rows if row["lifecycle_status"] == int(query.lifecycle_status)]
-        if query.verification_status is not None:
-            rows = [row for row in rows if row["verification_status"] == int(query.verification_status)]
-        if query.activity_type:
-            rows = [row for row in rows if row["activity_type"] == query.activity_type]
-        if query.issuer_bank_code:
-            rows = [row for row in rows if row["issuer_bank_code"] == query.issuer_bank_code]
-        if query.event_type_code:
-            rows = [row for row in rows if row["event_type_code"] == query.event_type_code]
-        if query.created_by:
-            rows = [row for row in rows if row["created_by"] == query.created_by]
-        if query.card_code:
-            rows = [row for row in rows if query.card_code in self.activity_cards.get(row["id"], [])]
-        if query.card_network_code:
-            rows = [row for row in rows if self._activity_matches_network(row, query.card_network_code)]
-        if query.ends_before is not None:
-            rows = [row for row in rows if row["end_at"] <= query.ends_before]
-        if query.keyword:
-            keyword = query.keyword.strip().lower()
-            rows = [
-                row
-                for row in rows
-                if keyword in str(row["title"]).lower() or keyword in str(row["summary"] or "").lower()
-            ]
-        rows.sort(key=lambda row: (row["updated_at"], row["id"]), reverse=True)
-        total = len(rows)
-        return ActivityListResult(
-            items=[self._to_activity(row) for row in _page(rows, query.page, query.page_size)],
-            total=total,
-            page=query.page,
-            page_size=query.page_size,
-        )
-
-    def list_online_activities(self) -> list[Activity]:
-        rows = [
-            row for row in self.activities.values() if row["lifecycle_status"] == int(LifecycleStatus.ONLINE)
-        ]
-        rows.sort(key=lambda row: (row["end_at"], -(row["value_score"] or 0), -row["id"]))
-        return [self._to_activity(row) for row in rows]
-
-    # -- 新 activity 表（与 MySQL 语义保持一致） -------------------------
 
     def count_activity_rows(self) -> int:
         return len(self.activity_rows)
@@ -282,64 +169,6 @@ class MemoryRepository(
                 "created_at": created_at or utc_now(),
             }
         )
-
-    def _activity_matches_network(self, row: dict[str, Any], network_code: str) -> bool:
-        """卡组织筛选：看活动声明的卡组织限制，或挂在的卡里是否有该卡组织的卡。"""
-
-        if row.get("card_network_code") == network_code:
-            return True
-        for code in self.activity_cards.get(row["id"], []):
-            product = self.card_products.get(code)
-            if product is not None and product.network_code == network_code:
-                return True
-        return False
-
-    def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
-        self._must_activity_row(activity_id)
-        self.activity_cards[activity_id] = list(dict.fromkeys(card_codes))
-
-    def list_activity_cards(self, activity_id: int) -> list[str]:
-        return list(self.activity_cards.get(activity_id, []))
-
-    def create_file_asset(
-        self,
-        *,
-        storage_backend: str,
-        bucket_name: str | None,
-        object_key: str,
-        file_category: str,
-        original_filename: str,
-        content_type: str,
-        size_bytes: int,
-        md5_hex: str,
-        created_by: str | None,
-        created_at: datetime,
-        updated_at: datetime,
-    ) -> FileAsset:
-        asset = FileAsset(
-            id=self._file_asset_seq,
-            storage_backend=storage_backend,
-            bucket_name=bucket_name,
-            object_key=object_key,
-            file_category=file_category,
-            original_filename=original_filename,
-            content_type=content_type,
-            size_bytes=size_bytes,
-            md5_hex=md5_hex,
-            created_by=created_by,
-            created_at=created_at,
-            updated_at=updated_at,
-        )
-        self._file_asset_seq += 1
-        self.file_assets[asset.id] = asset
-        return asset
-
-    def get_file_asset(self, asset_id: int) -> FileAsset | None:
-        return self.file_assets.get(asset_id)
-
-    # ------------------------------------------------------------------
-    # catalog
-    # ------------------------------------------------------------------
 
     def upsert_issuer(self, command: CreateIssuerCommand) -> Issuer:
         now = utc_now()
@@ -807,17 +636,6 @@ class MemoryRepository(
     # ------------------------------------------------------------------
     # helpers
     # ------------------------------------------------------------------
-
-    def _must_activity_row(self, activity_id: int) -> dict[str, Any]:
-        row = self.activities.get(activity_id)
-        if row is None:
-            raise KeyError(f"activity {activity_id} not found")
-        return row
-
-    def _to_activity(self, row: dict[str, Any]) -> Activity:
-        payload = {key: value for key, value in row.items() if key in Activity.__dataclass_fields__}
-        payload["card_codes"] = list(self.activity_cards.get(row["id"], []))
-        return Activity(**payload)
 
     def _product(self, code: str) -> CardProduct | None:
         return self.card_products.get(code)

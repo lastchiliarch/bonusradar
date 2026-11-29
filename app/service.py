@@ -16,7 +16,6 @@ from .account_support import (
     generate_verification_code,
     hash_verification_code,
 )
-from .activity_bridge import is_bridge_row, legacy_activity_to_row
 from .activity_import import ImportResult, import_activity_rows as _import_activity_rows
 from .activity_public import to_public_activity
 from .activity_row import ActivityRowError
@@ -30,9 +29,6 @@ from .models import (
     CARD_TYPE_LABELS,
     Account,
     AccountStatus,
-    Activity,
-    ActivityListQuery,
-    ActivityListResult,
     CardProduct,
     CardProductListQuery,
     CardRequest,
@@ -41,15 +37,12 @@ from .models import (
     CreateIssuerCommand,
     CreateUserCardCommand,
     Issuer,
-    LifecycleStatus,
     PushDispatchResult,
     UpdateAccountCommand,
     UpdateUserCardCommand,
     UserCard,
     UserCardListQuery,
     UserCardListResult,
-    activity_metadata,
-    parse_datetime,
     to_beijing_text,
     to_iso,
     utc_now,
@@ -120,132 +113,6 @@ class ActivityService:
 
     def metadata(self) -> dict:
         return activity_metadata()
-
-    def get_activity(self, activity_id: int) -> Activity:
-        activity = self.repository.get_activity(activity_id)
-        if activity is None:
-            raise ActivityNotFoundError(f"activity {activity_id} not found")
-        return activity
-
-    def get_visible_activity(self, activity_id: int) -> Activity:
-        """只返回对外可见（已上线）的活动，供公开展示类接口使用。
-
-        不可见与不存在必须返回**完全相同**的错误，否则调用方可以靠响应差异
-        探测某个 id 是否存在、处于什么状态（即按 id 遍历）。因此这里不拼 id。
-        投稿人自己查看待审稿件请走 `/api/user/activities`（按会话过滤的列表接口）。
-        """
-
-        activity = self.repository.get_activity(activity_id)
-        if activity is None or activity.lifecycle_status != int(LifecycleStatus.ONLINE):
-            raise ActivityNotFoundError(PUBLIC_ACTIVITY_NOT_FOUND_MESSAGE)
-        return activity
-
-    def list_activities(self, payload: dict) -> ActivityListResult:
-        query = ActivityListQuery(
-            keyword=payload.get("keyword"),
-            activity_type=payload.get("activity_type"),
-            issuer_bank_code=payload.get("issuer_bank_code"),
-            event_type_code=payload.get("event_type_code"),
-            lifecycle_status=self._coerce_optional_int(payload.get("lifecycle_status"), "lifecycle_status"),
-            verification_status=self._coerce_optional_int(payload.get("verification_status"), "verification_status"),
-            created_by=payload.get("created_by"),
-            card_code=payload.get("card_code"),
-            card_network_code=payload.get("card_network_code"),
-            ends_before=parse_datetime(payload.get("ends_before")) if payload.get("ends_before") else None,
-            page=self._coerce_positive_int(payload.get("page"), "page", default=1),
-            page_size=self._coerce_positive_int(payload.get("page_size"), "page_size", default=20, upper_bound=100),
-        )
-        return self.repository.list_activities(query)
-
-    # ------------------------------------------------------------------
-    # 新 activity 表：公共页数据源 + 导入
-    # ------------------------------------------------------------------
-
-    #: 公共页读哪张表：auto（默认）/ activity / legacy。
-    #: 两套 id 空间不同，只能整表选源，不能按 id 逐条回退。
-    PUBLIC_SOURCE_ENV = "ACTIVITY_PUBLIC_SOURCE"
-
-    def public_activity_source(self) -> str:
-        configured = (os.getenv(self.PUBLIC_SOURCE_ENV, "auto") or "auto").strip().lower()
-        if configured in {"activity", "legacy"}:
-            return configured
-        return "activity" if self.repository.count_activity_rows() else "legacy"
-
-    def _issuer_country(self, issuer_code: str | None) -> str | None:
-        if self.catalog_repository is None or not issuer_code:
-            return None
-        issuer = self.catalog_repository.get_issuer(issuer_code)
-        return issuer.country_code if issuer is not None else None
-
-    def _bridge_legacy_activity(self, activity: Activity, *, status: int) -> bool:
-        """旧表上线/下架同步到新表。失败只记日志——审核流程不能被桥接拖垮。"""
-
-        existing = self.repository.get_activity_row(activity.id, only_online=False)
-        if existing is not None and not is_bridge_row(existing):
-            self.logger.warning(
-                "legacy activity bridge skipped: id already used by imported row",
-                extra={
-                    "event": "activity.bridge.conflict",
-                    "activity_id": activity.id,
-                    "status": status,
-                },
-            )
-            return False
-        row = legacy_activity_to_row(
-            activity,
-            issuer_country=self._issuer_country(activity.issuer_bank_code),
-            status=status,
-        )
-        try:
-            self.repository.upsert_activity_row(row)
-        except Exception:  # noqa: BLE001 - 桥接是尽力而为，不能影响审核主流程
-            self.logger.exception(
-                "legacy activity bridge failed",
-                extra={
-                    "event": "activity.bridge.failed",
-                    "activity_id": activity.id,
-                    "status": status,
-                },
-            )
-            return False
-        self.logger.info(
-            "legacy activity bridged",
-            extra={
-                "event": "activity.bridge.synced",
-                "activity_id": activity.id,
-                "status": status,
-            },
-        )
-        return True
-
-    def backfill_legacy_activity_rows(self, *, dry_run: bool = False) -> dict[str, int | bool]:
-        """把旧表里已上线的活动一次性补进新表（切换数据源前必须跑）。"""
-
-        activities = self.repository.list_online_activities()
-        result: dict[str, int | bool] = {
-            "total": len(activities),
-            "synced": 0,
-            "skipped": 0,
-            "dry_run": dry_run,
-        }
-        for activity in activities:
-            existing = self.repository.get_activity_row(activity.id, only_online=False)
-            if existing is not None and not is_bridge_row(existing):
-                result["skipped"] = int(result["skipped"]) + 1
-                self.logger.warning(
-                    "legacy backfill skipped: id already used by imported row",
-                    extra={"event": "activity.bridge.conflict", "activity_id": activity.id},
-                )
-                continue
-            if dry_run:
-                result["synced"] = int(result["synced"]) + 1
-                continue
-            if self._bridge_legacy_activity(activity, status=1):
-                result["synced"] = int(result["synced"]) + 1
-            else:
-                result["skipped"] = int(result["skipped"]) + 1
-        self.logger.info("legacy activities backfilled", extra={"event": "activity.bridge.backfill", **result})
-        return result
 
     def import_activity_rows(self, rows, *, dry_run: bool = False) -> ImportResult:
         """把线报行写进新 activity 表；不合格行落 activity_rejected（见 activity_import）。"""

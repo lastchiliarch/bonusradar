@@ -152,6 +152,17 @@ LOCKED_DETAIL_LABEL = "登录后查看"
 CARD_REQUEST_STATUSES = ("pending", "accepted", "rejected")
 
 
+def activity_metadata() -> dict[str, Any]:
+    return {
+        "activity_types": ACTIVITY_TYPE_OPTIONS,
+        "event_types": EVENT_TYPE_OPTIONS,
+        "urgency_levels": URGENCY_LEVEL_OPTIONS,
+        "card_networks": CARD_NETWORK_OPTIONS,
+        "card_types": CARD_TYPE_OPTIONS,
+        "card_levels_by_network": CARD_LEVEL_OPTIONS_BY_NETWORK,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Time helpers — every timestamp in this project is an aware UTC datetime.
 # ---------------------------------------------------------------------------
@@ -214,202 +225,6 @@ def serialize_dataclass(instance: Any) -> dict[str, Any]:
 
 # ---------------------------------------------------------------------------
 # Activity
-# ---------------------------------------------------------------------------
-
-
-@dataclass(slots=True)
-class Activity:
-    id: int
-    title: str
-    summary: str | None
-    content: str | None
-    source_url: str | None
-    deep_link: str | None
-    landing_page_url: str | None
-    image_url: str | None
-    image_asset_id: int | None
-    activity_type: str
-    event_type_code: str
-    issuer_bank_code: str
-    issuer_bank_name: str | None
-    country_code: str | None
-    region_code: str | None
-    card_network_code: str | None
-    card_type_restriction: str | None
-    card_level_requirement: str | None
-    source_type: str | None
-    reward_detail: str | None
-    estimated_value_amount: float | None
-    participation_condition: str | None
-    participation_steps: str | None
-    risk_tip: str | None
-    value_score: int | None
-    urgency_level_code: str
-    tags: str | None
-    card_codes: list[str]
-    submission_source: str
-    start_at: datetime
-    end_at: datetime
-    lifecycle_status: int
-    verification_status: int
-    review_note: str | None
-    created_by: str
-    reviewed_by: str | None
-    published_at: datetime | None
-    offline_at: datetime | None
-    deleted_at: datetime | None
-    created_at: datetime
-    updated_at: datetime
-
-    def to_dict(self) -> dict[str, Any]:
-        payload = serialize_dataclass(self)
-        payload["lifecycle_status_label"] = LIFECYCLE_STATUS_LABELS[LifecycleStatus(self.lifecycle_status)]
-        payload["verification_status_label"] = VERIFICATION_STATUS_LABELS[
-            VerificationStatus(self.verification_status)
-        ]
-        payload["activity_type_label"] = ACTIVITY_TYPE_LABELS.get(self.activity_type, self.activity_type)
-        payload["event_type_label"] = EVENT_TYPE_LABELS.get(self.event_type_code, self.event_type_code)
-        payload["urgency_level_label"] = URGENCY_LEVEL_LABELS.get(
-            self.urgency_level_code, self.urgency_level_code
-        )
-        # 卡组织 / 卡种 / 等级限制复用 card_products 的 code 词表，标签从同一张表派生。
-        payload["card_network_label"] = (
-            CARD_NETWORK_LABELS.get(self.card_network_code) if self.card_network_code else None
-        )
-        payload["card_type_restriction_label"] = (
-            CARD_TYPE_LABELS.get(self.card_type_restriction) if self.card_type_restriction else None
-        )
-        payload["card_level_requirement_label"] = (
-            CARD_LEVEL_LABELS.get(self.card_level_requirement) if self.card_level_requirement else None
-        )
-        return payload
-
-    def to_public_dict(self) -> dict[str, Any]:
-        payload = self.to_dict()
-        for field_name in (
-            "content",
-            "source_url",
-            "deep_link",
-            "landing_page_url",
-            "reward_detail",
-            "participation_condition",
-            "participation_steps",
-            "risk_tip",
-            "review_note",
-            "reviewed_by",
-            "published_at",
-            "offline_at",
-            "deleted_at",
-        ):
-            payload[field_name] = None
-        payload["has_full_access"] = False
-        return payload
-
-    def to_member_dict(self) -> dict[str, Any]:
-        payload = self.to_dict()
-        payload["has_full_access"] = True
-        return payload
-
-
-@dataclass(slots=True)
-class CreateActivityCommand:
-    title: str
-    summary: str | None
-    content: str | None
-    source_url: str | None
-    deep_link: str | None
-    landing_page_url: str | None
-    image_url: str | None
-    image_asset_id: int | None
-    activity_type: str
-    event_type_code: str
-    issuer_bank_code: str
-    issuer_bank_name: str | None
-    country_code: str | None
-    region_code: str | None
-    card_network_code: str | None
-    card_type_restriction: str | None
-    card_level_requirement: str | None
-    source_type: str | None
-    reward_detail: str | None
-    estimated_value_amount: float | None
-    participation_condition: str | None
-    participation_steps: str | None
-    risk_tip: str | None
-    value_score: int | None
-    urgency_level_code: str
-    tags: str | None
-    card_codes: list[str]
-    submission_source: str
-    start_at: datetime
-    end_at: datetime
-    created_by: str
-
-
-@dataclass(slots=True)
-class ActivityListQuery:
-    keyword: str | None = None
-    activity_type: str | None = None
-    issuer_bank_code: str | None = None
-    event_type_code: str | None = None
-    lifecycle_status: int | None = None
-    verification_status: int | None = None
-    created_by: str | None = None
-    card_code: str | None = None
-    card_network_code: str | None = None
-    ends_before: datetime | None = None
-    page: int = 1
-    page_size: int = 20
-
-
-@dataclass(slots=True)
-class ActivityListResult:
-    items: list[Activity]
-    total: int
-    page: int
-    page_size: int
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "items": [item.to_dict() for item in self.items],
-            "total": self.total,
-            "page": self.page,
-            "page_size": self.page_size,
-        }
-
-
-@dataclass(slots=True)
-class FileAsset:
-    id: int
-    storage_backend: str
-    bucket_name: str | None
-    object_key: str
-    file_category: str
-    original_filename: str
-    content_type: str
-    size_bytes: int
-    md5_hex: str
-    created_by: str | None
-    created_at: datetime
-    updated_at: datetime
-
-    def to_dict(self) -> dict[str, Any]:
-        return serialize_dataclass(self)
-
-
-def activity_metadata() -> dict[str, Any]:
-    return {
-        "activity_types": ACTIVITY_TYPE_OPTIONS,
-        "event_types": EVENT_TYPE_OPTIONS,
-        "urgency_levels": URGENCY_LEVEL_OPTIONS,
-        "card_networks": CARD_NETWORK_OPTIONS,
-        "card_types": CARD_TYPE_OPTIONS,
-        "card_levels_by_network": CARD_LEVEL_OPTIONS_BY_NETWORK,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Card catalog (issuers / products / requests) and user holdings
 # ---------------------------------------------------------------------------
 
 

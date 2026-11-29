@@ -43,13 +43,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     import_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
     import_parser.add_argument("--dry-run", action="store_true", help="只校验不落库")
 
-    sync_parser = subparsers.add_parser(
-        "sync-legacy-activities",
-        help="把旧 wool_activities 里已上线的活动补进新 activity 表（切换数据源前跑一次）",
-    )
-    sync_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
-    sync_parser.add_argument("--dry-run", action="store_true", help="只统计不写入")
-
     push_parser = subparsers.add_parser(
         "dispatch-pushes", help="给命中新活动的持卡人发推送邮件（幂等，可挂 cron）"
     )
@@ -108,16 +101,6 @@ def main() -> None:
         print(f"imported={result.imported} rejected={len(result.rejected)} dry_run={result.dry_run}")
         for item in result.rejected[:10]:
             print(f"- id={item.payload.get('id')!r}: {'; '.join(item.errors)}")
-        return
-
-    if args.command == "sync-legacy-activities":
-        result = build_services(repository)["service"].backfill_legacy_activity_rows(
-            dry_run=bool(getattr(args, "dry_run", False))
-        )
-        print(
-            f"total={result['total']} synced={result['synced']} "
-            f"skipped={result['skipped']} dry_run={result['dry_run']}"
-        )
         return
 
     if args.command == "dispatch-pushes":
