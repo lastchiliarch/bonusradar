@@ -123,19 +123,6 @@ CREATE TABLE IF NOT EXISTS `activity_cards` (
   CONSTRAINT `fk_activity_cards_product` FOREIGN KEY (`product_code`) REFERENCES `card_products` (`code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `wool_activity_status_logs` (
-  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `from_status` SMALLINT DEFAULT NULL,
-  `to_status` SMALLINT NOT NULL,
-  `reason_code` VARCHAR(64) NOT NULL,
-  `reason_detail` TEXT DEFAULT NULL,
-  `operator_user_id` VARCHAR(64) DEFAULT NULL,
-  `created_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`id`),
-  KEY `idx_status_logs_activity` (`activity_id`, `created_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `activity_id` BIGINT UNSIGNED NOT NULL,
   `user_id` VARCHAR(64) NOT NULL,
@@ -172,7 +159,6 @@ CREATE TABLE IF NOT EXISTS `users` (
   `status` SMALLINT NOT NULL,
   `push_email_enabled` TINYINT NOT NULL DEFAULT 0,
   `push_min_value_amount` DECIMAL(12,2) DEFAULT NULL,
-  `activity_submission_permission` VARCHAR(32) NOT NULL DEFAULT 'submit_only',
   `province_code` VARCHAR(12) DEFAULT NULL,
   `city_code` VARCHAR(12) DEFAULT NULL,
   `pending_email` VARCHAR(255) DEFAULT NULL,
@@ -415,6 +401,8 @@ MYSQL_COLUMN_DROPS: tuple[tuple[str, str], ...] = (
     # (table, column) —— 已废弃的字段
     ("user_cards", "is_primary"),
     ("user_cards", "opened_at"),
+    # 投稿/审核功能已移除：提交权限字段不再使用
+    ("users", "activity_submission_permission"),
     # 领奖提醒功能已整体移除
     ("wool_activities", "claim_reminder_enabled"),
     ("wool_activities", "claim_delay_days"),
@@ -430,4 +418,6 @@ MYSQL_TABLE_DROPS: tuple[str, ...] = (
     "activity_index_claim_dispatches",
     # 旧表推送已下线，去重表不再使用
     "activity_push_dispatches",
+    # 投稿/审核流程已移除，状态流水表不再使用
+    "wool_activity_status_logs",
 )

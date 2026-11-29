@@ -13,9 +13,11 @@ from app.memory_repository import MemoryRepository
 from app.models import (
     AccountStatus,
     CreateAccountCommand,
+    CreateActivityCommand,
     CreateUserCardCommand,
     LifecycleStatus,
     VerificationStatus,
+    parse_datetime,
     utc_now,
 )
 from app.security import hash_password
@@ -125,12 +127,58 @@ class Harness:
         payload.update(overrides)
         return payload
 
-    def create_online_activity(self, **overrides):
-        activity = self.activity_service.create_activity(self.create_activity_payload(**overrides))
-        self.activity_service.review_activity(
-            activity.id, {"reviewed_by": "admin", "review_note": "ok", "is_valid": True}
+    def create_activity(self, **overrides):
+        """直接落库建一条待审活动（只给测试/数据构造用，产品侧已无投稿审核）。"""
+
+        payload = self.create_activity_payload(**overrides)
+        command = CreateActivityCommand(
+            title=payload["title"],
+            summary=payload.get("summary"),
+            content=payload.get("content"),
+            source_url=payload.get("source_url"),
+            deep_link=payload.get("deep_link"),
+            landing_page_url=payload.get("landing_page_url"),
+            image_url=payload.get("image_url"),
+            image_asset_id=payload.get("image_asset_id"),
+            activity_type=payload.get("activity_type") or "bank",
+            event_type_code=payload.get("event_type_code") or "cashback",
+            issuer_bank_code=payload.get("issuer_bank_code") or "unknown",
+            issuer_bank_name=payload.get("issuer_bank_name"),
+            country_code=payload.get("country_code"),
+            region_code=payload.get("region_code"),
+            card_network_code=payload.get("card_network_code"),
+            card_type_restriction=payload.get("card_type_restriction"),
+            card_level_requirement=payload.get("card_level_requirement"),
+            source_type=payload.get("source_type"),
+            reward_detail=payload.get("reward_detail"),
+            estimated_value_amount=payload.get("estimated_value_amount"),
+            participation_condition=payload.get("participation_condition"),
+            participation_steps=payload.get("participation_steps"),
+            risk_tip=payload.get("risk_tip"),
+            value_score=payload.get("value_score"),
+            urgency_level_code=payload.get("urgency_level_code") or "normal",
+            tags=payload.get("tags"),
+            card_codes=payload.get("card_codes") or [],
+            submission_source=payload.get("submission_source") or "admin",
+            start_at=parse_datetime(payload.get("start_at")) or utc_now(),
+            end_at=parse_datetime(payload.get("end_at")) or utc_now(),
+            created_by=payload.get("created_by") or "admin",
         )
-        return self.activity_service.publish_activity(activity.id, "admin")
+        return self.repository.create_activity(command)
+
+    def create_online_activity(self, **overrides):
+        activity = self.create_activity(**overrides)
+        return self.repository.update_status(
+            activity_id=activity.id,
+            lifecycle_status=int(LifecycleStatus.ONLINE),
+            verification_status=int(VerificationStatus.VALID),
+            review_note=None,
+            reviewed_by="admin",
+            published_at=utc_now(),
+            offline_at=None,
+            deleted_at=None,
+            updated_at=utc_now(),
+        )
 
     def last_code(self, scene: str = "bind_email") -> str:
         for message in reversed(self.email_sender.messages):

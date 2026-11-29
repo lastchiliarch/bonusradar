@@ -27,7 +27,6 @@ from .models import (
     Issuer,
     LifecycleStatus,
     UpdateAccountCommand,
-    UpdateActivityCommand,
     UpdateUserCardCommand,
     UserCard,
     UserCardListQuery,
@@ -69,7 +68,6 @@ class MemoryRepository(
         self.activity_rejected_rows: list[dict[str, Any]] = []
         self.index_push_dispatches: set[tuple[int, str]] = set()
         self.activity_cards: dict[int, list[str]] = {}
-        self.activity_status_logs: list[dict[str, Any]] = []
         self.file_assets: dict[int, FileAsset] = {}
 
         self.issuers: dict[str, Issuer] = {}
@@ -117,26 +115,11 @@ class MemoryRepository(
         }
         self.activities[activity_id] = row
         self.activity_cards[activity_id] = list(card_codes)
-        self.log_status_transition(
-            activity_id, None, row["lifecycle_status"], "created", None, row["created_by"], now
-        )
         return self._to_activity(row)
 
     def get_activity(self, activity_id: int) -> Activity | None:
         row = self.activities.get(activity_id)
         return None if row is None else self._to_activity(row)
-
-    def update_activity(self, activity_id: int, command: UpdateActivityCommand) -> Activity:
-        row = self._must_activity_row(activity_id)
-        payload = {
-            key: value for key, value in asdict(command).items() if value is not None
-        }
-        card_codes = payload.pop("card_codes", None)
-        row.update(payload)
-        row["updated_at"] = utc_now()
-        if card_codes is not None:
-            self.activity_cards[activity_id] = list(card_codes)
-        return self._to_activity(row)
 
     def update_status(
         self,
@@ -166,28 +149,6 @@ class MemoryRepository(
             row["deleted_at"] = deleted_at
         row["updated_at"] = updated_at
         return self._to_activity(row)
-
-    def log_status_transition(
-        self,
-        activity_id: int,
-        from_status: int | None,
-        to_status: int,
-        reason_code: str,
-        reason_detail: str | None,
-        operator_user_id: str | None,
-        created_at: datetime,
-    ) -> None:
-        self.activity_status_logs.append(
-            {
-                "activity_id": activity_id,
-                "from_status": from_status,
-                "to_status": to_status,
-                "reason_code": reason_code,
-                "reason_detail": reason_detail,
-                "operator_user_id": operator_user_id,
-                "created_at": created_at,
-            }
-        )
 
     def list_activities(self, query: ActivityListQuery) -> ActivityListResult:
         rows = list(self.activities.values())
@@ -613,7 +574,6 @@ class MemoryRepository(
             status=command.status,
             push_email_enabled=command.push_email_enabled,
             push_min_value_amount=command.push_min_value_amount,
-            activity_submission_permission=command.activity_submission_permission,
             pending_email=command.pending_email,
             pending_email_verified=command.pending_email_verified,
             closed_at=None,

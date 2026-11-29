@@ -12,10 +12,10 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Request, UploadFile
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ValidationError as PydanticValidationError
+from pydantic import BaseModel, Field
 
 from .account_support import EmailDeliveryError
 from .auth_service import (
@@ -30,7 +30,6 @@ from .logging_config import configure_logging, get_logger
 from .models import (
     AccountStatus,
     LifecycleStatus,
-    utc_now,
 )
 from .rate_limit import SlidingWindowRateLimiter
 from .regions import region_payload
@@ -59,7 +58,6 @@ PUBLIC_PAGE_MAP = {
     "/account": "account.html",
     "/cards/new": "user-card-self-service.html",
     "/activities": "activity-list.html",
-    "/activities/submit": "activity-submit.html",
 }
 
 USER_ID_PATTERN = r"[A-Za-z0-9_-]{3,64}"
@@ -168,13 +166,6 @@ class ActivityQueryRequest(BaseModel):
     ends_before: str | None = None
     page: int = Field(default=1, gt=0)
     page_size: int = Field(default=20, gt=0, le=100)
-
-
-def _coerce_pydantic_error(error: PydanticValidationError) -> ValidationError:
-    issue = error.errors()[0]
-    location = ".".join(str(part) for part in issue.get("loc", ()) if part != "body")
-    message = issue.get("msg", "invalid payload")
-    return ValidationError(f"{location}: {message}" if location else message)
 
 
 def create_app(
@@ -530,42 +521,6 @@ def create_app(
             )
         return payload
 
-    async def persist_uploaded_image(request: Request, *, file: UploadFile, created_by: str | None) -> dict[str, Any]:
-        if not file.content_type or not file.content_type.startswith("image/"):
-            raise ValidationError("only image uploads are supported")
-        content = await file.read()
-        if not content:
-            raise ValidationError("uploaded file is empty")
-        stored = file_storage.save(
-            content=content,
-            filename=file.filename or "upload",
-            content_type=file.content_type,
-            category="activity-image",
-        )
-        now = utc_now()
-        asset = require_file_asset_repository().create_file_asset(
-            storage_backend=stored.backend,
-            bucket_name=stored.bucket_name,
-            object_key=stored.object_key,
-            file_category="activity-image",
-            original_filename=file.filename or "upload",
-            content_type=file.content_type,
-            size_bytes=len(content),
-            md5_hex=hashlib.md5(content).hexdigest(),
-            created_by=created_by,
-            created_at=now,
-            updated_at=now,
-        )
-        return {
-            "image_url": build_signed_file_url(request, asset_id=asset.id, disposition="inline"),
-            "image_preview_url": build_signed_file_url(request, asset_id=asset.id, disposition="inline"),
-            "image_download_url": build_signed_file_url(request, asset_id=asset.id, disposition="attachment"),
-            "image_asset_id": asset.id,
-            "content_type": asset.content_type,
-            "size_bytes": asset.size_bytes,
-            "md5_hex": asset.md5_hex,
-        }
-
     # ------------------------------------------------------------------
     # meta
     # ------------------------------------------------------------------
@@ -879,44 +834,6 @@ def create_app(
         query = CardProductQueryRequest.model_validate(dict(request.query_params))
         return user_card_service.list_catalog(query.model_dump(exclude_none=True)).to_dict()
 
-    # ------------------------------------------------------------------
-    # user submitted activities
-    # ------------------------------------------------------------------
-
-    @app.post("/api/user/activities", status_code=201)
-    async def submit_user_activity(request: Request) -> dict[str, Any]:
-        payload = await request.json()
-        user_id = require_user_id(request, payload.get("user_id"))
-        payload["created_by"] = user_id
-        payload["submission_source"] = "user"
-        activity = service.submit_user_activity(
-            user_id, payload, account_service=require_account_service()
-        )
-        return serialize_activity_payload(request, activity, audience="member")
-
-    @app.get("/api/user/activities")
-    async def list_user_submitted_activities(request: Request) -> dict[str, Any]:
-        query_params = dict(request.query_params)
-        explicit_user_id = query_params.pop("user_id", None)
-        user_id = require_user_id(request, explicit_user_id)
-        query_params["created_by"] = user_id
-        try:
-            query = ActivityQueryRequest.model_validate(query_params)
-        except PydanticValidationError as error:
-            raise _coerce_pydantic_error(error) from error
-        result = service.list_activities(query.model_dump(exclude_none=True))
-        return {
-            "items": [serialize_activity_payload(request, item, audience="member") for item in result.items],
-            "total": result.total,
-            "page": result.page,
-            "page_size": result.page_size,
-        }
-
-    @app.post("/api/user/uploads/images", status_code=201)
-    async def upload_user_image(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
-        user_id = require_user_id(request, None)
-        return await persist_uploaded_image(request, file=file, created_by=user_id)
-
     @app.get("/api/files/{asset_id}/content", name="serve_file_asset")
     async def serve_file_asset(
         asset_id: int,
@@ -962,7 +879,6 @@ def create_app(
     @app.get("/account")
     @app.get("/cards/new")
     @app.get("/activities")
-    @app.get("/activities/submit")
     async def public_pages(request: Request) -> FileResponse:
         return FileResponse(static_dir / PUBLIC_PAGE_MAP[request.url.path], media_type="text/html")
 

@@ -1,7 +1,7 @@
 # 运营手册：直接改库
 
-管理后台和 `/api/admin/*` 已整体移除。补卡、发活动、上下线、审核用户投稿和卡请求，全部
-直接在 MySQL 里做。这份文档就是原先那些按钮的 SQL 替代品。
+管理后台和 `/api/admin/*` 已整体移除，用户投稿/审核流程也已删除。补卡、发活动（新表导入）、
+上下线、卡请求队列全部直接改库或走 CLI。这份文档就是原先那些按钮的 SQL 替代品。
 
 ## 0. 约定
 
@@ -12,23 +12,21 @@ mysql -h "$MYSQL_HOST" -P "$MYSQL_PORT" -u "$MYSQL_USER" -p "$MYSQL_DATABASE"
 ```
 
 **时间**：库里全部是 UTC。写 `UTC_TIMESTAMP(3)` 或显式 UTC 字面量
-（`'2026-01-01 00:00:00.000'`），不要用本地时间。
+（`'2026-01-01 00:00:00.000'`），不要用本地时间。新表 `activity` 的时间是 unix 秒。
 
 **状态码**
 
 | 表.列 | 值 |
 |---|---|
-| `wool_activities.lifecycle_status` | 100 draft / 110 pending_review / 120 ready / 130 online / 140 offline / 150 invalid / 190 deleted |
-| `wool_activities.verification_status` | 10 pending / 20 valid / 30 invalid |
+| `activity.status` | 1 在线 / 0 下线（不再有审核态） |
 | `users.status` | 10 pending_verification / 20 active / 30 suspended / 40 closed / 90 deleted |
-| `users.activity_submission_permission` | `submit_only`（默认，投稿要审核）/ `direct_publish`（直接上线） |
+| `card_requests.status` | pending / accepted / rejected |
 
-**三条硬规则**（服务层会校验，SQL 不会，写错了线上直接出问题）：
+**三条硬规则**（导入 CLI 会校验，手写 SQL 不会）：
 
-1. 活动必须至少挂 1 张 **已存在于 `card_products`** 的卡（`activity_cards`），否则用户永远匹配不到。
-2. 只有 `lifecycle_status=130` 的活动会出现在 `/api/activities` 和用户匹配里；`verification_status=20`
-   是正常上线的前提（服务层会拦），直接改库时请自己保证两者一致。
-3. 上线活动不会自动推送。要推送就按第 8 节手动触发一次。
+1. 集合字段（银行卡/地区/卡种等）用 `["ALL"]` 表示不限，**不允许空数组**。
+2. 地区码必须是 GB/T 2260：省 2 位、市 4 位；`start_time < end_time`（unix 秒）。
+3. 新活动上线不会自动推送。要推送就按第 8 节手动触发一次。
 
 改完记得跑第 9 节的自检 SQL。
 
@@ -113,49 +111,9 @@ PY
 UPDATE card_products SET is_active = 0, updated_at = UTC_TIMESTAMP(3) WHERE code = 'xxx';
 ```
 
-## 3. 发活动（直接上线）
+## 3. 发活动
 
-一条活动 = `wool_activities` + `activity_cards` + 一条状态日志。放在同一个事务里：
-
-```sql
-START TRANSACTION;
-
-INSERT INTO wool_activities (
-  title, summary, content, source_url, deep_link, landing_page_url,
-  image_url, activity_type, event_type_code, issuer_bank_code, issuer_bank_name,
-  reward_detail, estimated_value_amount,
-  participation_condition, participation_steps, risk_tip,
-  value_score, urgency_level_code, tags,
-  start_at, end_at,
-  submission_source, lifecycle_status, verification_status,
-  review_note, created_by, reviewed_by, published_at, created_at, updated_at
-) VALUES (
-  '汇丰 Pulse 消费返现', '刷卡满 1000 返 100', NULL, 'https://example.com/source', 'https://example.com/apply', NULL,
-  'https://cdn.example.com/pulse.png', 'bank', 'cashback', 'hsbc_hk', '香港汇丰银行',
-  '满 1000 返 100', 100.00,
-  '仅限 Pulse 卡', '报名后刷卡', '名额有限',
-  4, 'soon', '返现',
-  '2026-01-01 00:00:00.000', '2026-12-31 15:59:59.000',
-  'admin', 130, 20,
-  '运营直接录入', 'ops', 'ops', UTC_TIMESTAMP(3), UTC_TIMESTAMP(3), UTC_TIMESTAMP(3)
-);
-
-SET @activity_id = LAST_INSERT_ID();
-
--- 至少一张，且必须是 card_products 里已有的 code
-INSERT INTO activity_cards (activity_id, product_code) VALUES
-  (@activity_id, 'hsbc_hk_pulse');
-
-INSERT INTO wool_activity_status_logs
-  (activity_id, from_status, to_status, reason_code, reason_detail, operator_user_id, created_at)
-VALUES
-  (@activity_id, NULL, 130, 'publish', '运营直接录入', 'ops', UTC_TIMESTAMP(3));
-
-COMMIT;
-```
-
-图片两种写法：`image_url` 直接放外链；或者把文件放进 `storage/` 并在 `file_assets` 里建一条记录，
-再把 `image_asset_id` 填到活动上（这种情况下 `image_url` 可以留空，接口会返回签名预览链接）。
+旧 `wool_activities` 的写入/审核流程已移除，发活动统一走下面的新表导入。
 
 ## 3.1 发活动（新 `activity` 表：推荐）
 
@@ -228,9 +186,8 @@ FROM activity_rejected ORDER BY id DESC LIMIT 20;
 
 ### 从旧表切到新表（一次性）
 
-代码里的上下线已经双写：旧表 `publish` 会把活动按契约写进新表（**复用旧 id**，
-带 `raw_json.bridge="legacy_wool"` 标记），`offline`/`delete` 会把新表行置为下架。
-历史数据需要一次性回填：
+旧表的写入/审核流程已删除，历史在线活动只能通过下面的回填工具一次性搬进新表
+（**复用旧 id**，带 `raw_json.bridge="legacy_wool"` 标记）：
 
 ```bash
 # 1) 先看会同步多少条、有没有 id 撞车
@@ -249,7 +206,7 @@ curl -s "$APP_BASE_URL/api/activities?page=1&page_size=1" | head -c 300
 * 新表里已有 **非桥接行**（运营用 `import-activities` 导入的）时，同 id 的旧活动
   **跳过并打 `activity.bridge.conflict` 日志**，绝不覆盖运营数据——迁移期请给导入数据
   留出与旧表不重叠的 id 段；
-* 桥接失败只记日志，不影响审核/发布主流程；
+* 回填失败只记日志，不影响其它活动；
 * 旧表没有可信地区码，桥接行的 `regions` / `issue_regions` 一律 `["ALL"]`（宁可多匹配），
   需要地区精度就用 `import-activities` 重新录。
 
@@ -265,59 +222,6 @@ curl -s "$APP_BASE_URL/api/activities?page=1&page_size=1" | head -c 300
 
 注意「可见」和「可匹配」是两个开关：公共页看 `ACTIVITY_PUBLIC_SOURCE`；用户匹配还需要
 `ACTIVITY_INDEX_ENABLED=1`（否则索引不轮询，`/api/activity-index/matches` 一直 503，前端停留在旧匹配兜底）。
-
-## 4. 先审核再上线（用户投稿 / 需要二次核验的活动）
-
-两步，分别是一个事务：
-
-```sql
--- 4.1 核验通过 -> ready
-UPDATE wool_activities
-SET lifecycle_status = 120, verification_status = 20,
-    review_note = '核验通过', reviewed_by = 'ops', updated_at = UTC_TIMESTAMP(3)
-WHERE id = 123 AND lifecycle_status = 110;
-
-INSERT INTO wool_activity_status_logs
-  (activity_id, from_status, to_status, reason_code, reason_detail, operator_user_id, created_at)
-VALUES (123, 110, 120, 'review_valid', '核验通过', 'ops', UTC_TIMESTAMP(3));
-```
-
-```sql
--- 4.2 上线
-UPDATE wool_activities
-SET lifecycle_status = 130, published_at = UTC_TIMESTAMP(3), updated_at = UTC_TIMESTAMP(3)
-WHERE id = 123 AND lifecycle_status = 120 AND verification_status = 20;
-
-INSERT INTO wool_activity_status_logs
-  (activity_id, from_status, to_status, reason_code, reason_detail, operator_user_id, created_at)
-VALUES (123, 120, 130, 'publish', NULL, 'ops', UTC_TIMESTAMP(3));
-```
-
-核验不通过：
-
-```sql
-UPDATE wool_activities
-SET lifecycle_status = 150, verification_status = 30,
-    review_note = '与官方页面不符', reviewed_by = 'ops', updated_at = UTC_TIMESTAMP(3)
-WHERE id = 123;
-
-INSERT INTO wool_activity_status_logs
-  (activity_id, from_status, to_status, reason_code, reason_detail, operator_user_id, created_at)
-VALUES (123, 110, 150, 'review_invalid', '与官方页面不符', 'ops', UTC_TIMESTAMP(3));
-```
-
-## 5. 用户投稿队列
-
-```sql
-SELECT id, title, created_by, lifecycle_status, created_at
-FROM wool_activities
-WHERE submission_source = 'user' AND lifecycle_status = 110
-ORDER BY created_at DESC
-LIMIT 50;
-```
-
-处理方式就是第 4 节：审核通过后上线；不通过置 150。投稿不会自动通知作者，别指望
-前端有人反馈。
 
 ## 6. "我想要这张卡"队列
 
@@ -363,27 +267,9 @@ WHERE id = 456 AND status = 'pending';
 
 用户重新绑卡后才能选到这张卡。
 
-## 7. 用户投稿权限
+## 8. 推送（独立任务，和绑卡请求完全解耦）
 
-给熟人开"投稿即上线"（跳过审核）：
-
-```sql
-UPDATE users
-SET activity_submission_permission = 'direct_publish', updated_at = UTC_TIMESTAMP(3)
-WHERE username = 'alice';
-```
-
-收回：
-
-```sql
-UPDATE users
-SET activity_submission_permission = 'submit_only', updated_at = UTC_TIMESTAMP(3)
-WHERE username = 'alice';
-```
-
-## 8. 推送（独立任务，和绑卡/投稿请求完全解耦）
-
-绑卡、投稿接口只写库，不发任何邮件。推送是离线任务，想发就手动跑（也可挂 cron）：
+绑卡接口只写库，不发任何邮件。推送是离线任务，想发就手动跑（也可挂 cron）：
 
 ```bash
 # 上线新活动后给命中用户发通知
@@ -407,42 +293,30 @@ WHERE username = 'alice';
 ## 9. 发布后自检
 
 ```sql
--- 9.1 活动有没有挂卡（返回 0 行才对）
-SELECT a.id, a.title
-FROM wool_activities a
-LEFT JOIN activity_cards ac ON ac.activity_id = a.id
-WHERE a.lifecycle_status = 130 AND ac.activity_id IS NULL;
-
--- 9.2 线上活动有没有脏字段
+-- 9.1 在线活动有没有脏字段（返回 0 行才对）
 SELECT id, title
-FROM wool_activities
-WHERE lifecycle_status = 130
-  AND (title = '' OR event_type_code = '' OR issuer_bank_code = ''
-       OR start_at >= end_at OR published_at IS NULL);
+FROM activity
+WHERE status = 1
+  AND (title = '' OR start_time >= end_time);
 
--- 9.3 挂的卡是否都在目录里且启用（返回 0 行才对）
-SELECT ac.activity_id, ac.product_code
-FROM activity_cards ac
-LEFT JOIN card_products p ON p.code = ac.product_code
-WHERE p.code IS NULL OR p.is_active = 0;
+-- 9.2 卡请求队列水位
+SELECT COUNT(*) AS pending_card_requests
+FROM card_requests WHERE status = 'pending';
 
--- 9.4 队列水位
-SELECT
-  (SELECT COUNT(*) FROM wool_activities WHERE submission_source = 'user' AND lifecycle_status = 110) AS pending_submissions,
-  (SELECT COUNT(*) FROM card_requests WHERE status = 'pending') AS pending_card_requests,
-  (SELECT COUNT(*) FROM wool_activities WHERE lifecycle_status = 130 AND end_at < UTC_TIMESTAMP(3)) AS expired_but_online;
+-- 9.3 已经过期但还在线的活动（该下架了）
+SELECT id, title, end_time
+FROM activity
+WHERE status = 1 AND end_time < UNIX_TIMESTAMP();
+
+-- 9.4 导入被拒的原因（活动填了却没上线，先看这里）
+SELECT id, source_id, errors, created_at
+FROM activity_rejected ORDER BY id DESC LIMIT 20;
 ```
 
-`expired_but_online` 不为 0 说明该下线了（第 4 节反过来做）：
+下架一条新表活动：
 
 ```sql
-UPDATE wool_activities
-SET lifecycle_status = 140, offline_at = UTC_TIMESTAMP(3), updated_at = UTC_TIMESTAMP(3)
-WHERE id = 123 AND lifecycle_status = 130;
-
-INSERT INTO wool_activity_status_logs
-  (activity_id, from_status, to_status, reason_code, reason_detail, operator_user_id, created_at)
-VALUES (123, 130, 140, 'offline', '活动结束', 'ops', UTC_TIMESTAMP(3));
+UPDATE activity SET status = 0, updated_at = UTC_TIMESTAMP(3) WHERE id = 9001;
 ```
 
 ## 10. 其它常用
@@ -456,11 +330,12 @@ JOIN card_products p ON p.code = uc.product_code
 WHERE u.username = 'alice' AND uc.deleted_at IS NULL;
 
 -- 某张卡命中哪些线上活动
-SELECT a.id, a.title, a.end_at
-FROM activity_cards ac
-JOIN wool_activities a ON a.id = ac.activity_id
-WHERE ac.product_code = 'hsbc_hk_pulse' AND a.lifecycle_status = 130
-ORDER BY a.end_at;
+SELECT id, title, end_time
+FROM activity
+WHERE status = 1
+  AND (JSON_CONTAINS(product_ids, JSON_QUOTE('HSBC_HK_PULSE'))
+       OR JSON_CONTAINS(product_ids, '"ALL"'))
+ORDER BY end_time;
 
 -- 踢掉某个用户的所有会话（改密码/出事时）
 UPDATE auth_sessions

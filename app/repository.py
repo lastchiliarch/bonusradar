@@ -25,7 +25,6 @@ from .models import (
     FileAsset,
     Issuer,
     UpdateAccountCommand,
-    UpdateActivityCommand,
     UpdateUserCardCommand,
     UserCard,
     UserCardListQuery,
@@ -43,10 +42,6 @@ class ActivityRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def update_activity(self, activity_id: int, command: UpdateActivityCommand) -> Activity:
-        raise NotImplementedError
-
-    @abstractmethod
     def update_status(
         self,
         activity_id: int,
@@ -59,19 +54,6 @@ class ActivityRepository(ABC):
         deleted_at: datetime | None,
         updated_at: datetime,
     ) -> Activity:
-        raise NotImplementedError
-
-    @abstractmethod
-    def log_status_transition(
-        self,
-        activity_id: int,
-        from_status: int | None,
-        to_status: int,
-        reason_code: str,
-        reason_detail: str | None,
-        operator_user_id: str | None,
-        created_at: datetime,
-    ) -> None:
         raise NotImplementedError
 
     @abstractmethod

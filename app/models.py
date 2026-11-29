@@ -347,46 +347,6 @@ class CreateActivityCommand:
 
 
 @dataclass(slots=True)
-class UpdateActivityCommand:
-    title: str | None = None
-    summary: str | None = None
-    content: str | None = None
-    source_url: str | None = None
-    deep_link: str | None = None
-    landing_page_url: str | None = None
-    image_url: str | None = None
-    image_asset_id: int | None = None
-    activity_type: str | None = None
-    event_type_code: str | None = None
-    issuer_bank_code: str | None = None
-    issuer_bank_name: str | None = None
-    country_code: str | None = None
-    region_code: str | None = None
-    card_network_code: str | None = None
-    card_type_restriction: str | None = None
-    card_level_requirement: str | None = None
-    source_type: str | None = None
-    reward_detail: str | None = None
-    estimated_value_amount: float | None = None
-    participation_condition: str | None = None
-    participation_steps: str | None = None
-    risk_tip: str | None = None
-    value_score: int | None = None
-    urgency_level_code: str | None = None
-    tags: str | None = None
-    card_codes: list[str] | None = None
-    start_at: datetime | None = None
-    end_at: datetime | None = None
-
-
-@dataclass(slots=True)
-class ReviewActivityCommand:
-    reviewed_by: str
-    review_note: str | None
-    is_valid: bool
-
-
-@dataclass(slots=True)
 class ActivityListQuery:
     keyword: str | None = None
     activity_type: str | None = None
@@ -689,7 +649,6 @@ class Account:
     status: int
     push_email_enabled: int
     push_min_value_amount: float | None
-    activity_submission_permission: str
     pending_email: str | None
     pending_email_verified: int
     closed_at: datetime | None
@@ -719,7 +678,6 @@ class CreateAccountCommand:
     push_min_value_amount: float | None
     pending_email: str | None
     pending_email_verified: int
-    activity_submission_permission: str = "submit_only"
 
 
 @dataclass(slots=True)
@@ -731,7 +689,6 @@ class UpdateAccountCommand:
     status: int | None = None
     push_email_enabled: int | None = None
     push_min_value_amount: float | None = None
-    activity_submission_permission: str | None = None
     pending_email: str | None = None
     pending_email_verified: int | None = None
     closed_at: datetime | None = None

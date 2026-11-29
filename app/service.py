@@ -6,9 +6,7 @@ import hashlib
 import hmac
 import json
 import os
-import re
 from typing import Any
-import uuid
 
 from .account_support import (
     EmailSender,
@@ -22,18 +20,14 @@ from .activity_bridge import is_bridge_row, legacy_activity_to_row
 from .activity_import import ImportResult, import_activity_rows as _import_activity_rows
 from .activity_public import to_public_activity
 from .activity_row import ActivityRowError
-from .email_validation import EmailValidationError, validate_email_address
+from .email_validation import validate_email_address
 from .logging_config import get_logger, mask_email
 from .models import (
     ACCOUNT_STATUS_LABELS,
-    ACTIVITY_TYPE_LABELS,
     CARD_LEVEL_OPTIONS_BY_NETWORK,
-    CARD_LEVEL_LABELS,
     CARD_NETWORK_LABELS,
     CARD_REQUEST_STATUSES,
     CARD_TYPE_LABELS,
-    EVENT_TYPE_LABELS,
-    URGENCY_LEVEL_LABELS,
     Account,
     AccountStatus,
     Activity,
@@ -42,7 +36,6 @@ from .models import (
     CardProduct,
     CardProductListQuery,
     CardRequest,
-    CreateActivityCommand,
     CreateCardProductCommand,
     CreateCardRequestCommand,
     CreateIssuerCommand,
@@ -50,14 +43,11 @@ from .models import (
     Issuer,
     LifecycleStatus,
     PushDispatchResult,
-    ReviewActivityCommand,
     UpdateAccountCommand,
-    UpdateActivityCommand,
     UpdateUserCardCommand,
     UserCard,
     UserCardListQuery,
     UserCardListResult,
-    VerificationStatus,
     activity_metadata,
     parse_datetime,
     to_beijing_text,
@@ -71,9 +61,6 @@ from .repository import (
     UserCardRepository,
 )
 from .regions import RegionCodeError, validate_issue_region, validate_user_region
-
-ACTIVITY_SUBMISSION_PERMISSIONS = {"submit_only", "direct_publish"}
-
 
 class ActivityNotFoundError(Exception):
     pass
@@ -131,30 +118,6 @@ class ActivityService:
     # commands
     # ------------------------------------------------------------------
 
-    def create_activity(self, payload: dict) -> Activity:
-        values = self._activity_values(payload, existing=None)
-        command = CreateActivityCommand(**values)
-        activity = self.repository.create_activity(command)
-        self.repository.set_activity_cards(activity.id, command.card_codes)
-        return self.get_activity(activity.id)
-
-    def submit_user_activity(self, user_id: str, payload: dict, *, account_service: "AccountService") -> Activity:
-        account_service.assert_card_accessible(user_id)
-        submitted = {
-            **payload,
-            "created_by": user_id,
-            "submission_source": "user",
-        }
-        activity = self.create_activity(submitted)
-        account = account_service.get_profile(user_id)
-        if account.activity_submission_permission == "direct_publish":
-            self.review_activity(
-                activity.id,
-                {"reviewed_by": user_id, "review_note": "trusted user direct publish", "is_valid": True},
-            )
-            return self.publish_activity(activity.id, user_id)
-        return activity
-
     def metadata(self) -> dict:
         return activity_metadata()
 
@@ -176,15 +139,6 @@ class ActivityService:
         if activity is None or activity.lifecycle_status != int(LifecycleStatus.ONLINE):
             raise ActivityNotFoundError(PUBLIC_ACTIVITY_NOT_FOUND_MESSAGE)
         return activity
-
-    def update_activity(self, activity_id: int, payload: dict) -> Activity:
-        existing = self.get_activity(activity_id)
-        values = self._activity_values(payload, existing=existing)
-        command = UpdateActivityCommand(**{key: values[key] for key in UpdateActivityCommand.__dataclass_fields__})
-        updated = self.repository.update_activity(activity_id, command)
-        if "card_codes" in payload or "card_product_code" in payload:
-            self.repository.set_activity_cards(activity_id, values["card_codes"])
-        return updated
 
     def list_activities(self, payload: dict) -> ActivityListResult:
         query = ActivityListQuery(
@@ -367,243 +321,9 @@ class ActivityService:
                 names[code] = issuer.name
         return names
 
-    def review_activity(self, activity_id: int, payload: dict) -> Activity:
-        activity = self.get_activity(activity_id)
-        reviewed_by = payload.get("reviewed_by") or "admin"
-        review_note = payload.get("review_note")
-        is_valid = bool(payload.get("is_valid"))
-        now = utc_now()
-        if is_valid:
-            to_status = LifecycleStatus.READY
-            verification = VerificationStatus.VALID
-            reason_code = "review_valid"
-        else:
-            to_status = LifecycleStatus.INVALID
-            verification = VerificationStatus.INVALID
-            reason_code = "review_invalid"
-        updated = self.repository.update_status(
-            activity_id=activity_id,
-            lifecycle_status=int(to_status),
-            verification_status=int(verification),
-            review_note=review_note,
-            reviewed_by=reviewed_by,
-            published_at=None,
-            offline_at=None,
-            deleted_at=None,
-            updated_at=now,
-        )
-        self.repository.log_status_transition(
-            activity_id,
-            activity.lifecycle_status,
-            updated.lifecycle_status,
-            reason_code,
-            review_note,
-            reviewed_by,
-            now,
-        )
-        return updated
-
-    def is_user_submission(self, activity: Activity) -> bool:
-        return activity.submission_source == "user"
-
-    def publish_activity(self, activity_id: int, operator_user_id: str) -> Activity:
-        activity = self.get_activity(activity_id)
-        if activity.verification_status != int(VerificationStatus.VALID):
-            raise InvalidStateTransitionError("activity must be verified as valid before publishing")
-        if activity.lifecycle_status == int(LifecycleStatus.DELETED):
-            raise InvalidStateTransitionError("deleted activity cannot be published")
-        now = utc_now()
-        updated = self.repository.update_status(
-            activity_id=activity_id,
-            lifecycle_status=int(LifecycleStatus.ONLINE),
-            verification_status=None,
-            review_note=activity.review_note,
-            reviewed_by=activity.reviewed_by,
-            published_at=now,
-            offline_at=None,
-            deleted_at=None,
-            updated_at=now,
-        )
-        self.repository.log_status_transition(
-            activity_id, activity.lifecycle_status, updated.lifecycle_status, "publish", None, operator_user_id, now
-        )
-        self._bridge_legacy_activity(updated, status=1)
-        return updated
-
-    def offline_activity(self, activity_id: int, operator_user_id: str, reason: str | None) -> Activity:
-        activity = self.get_activity(activity_id)
-        if activity.lifecycle_status != int(LifecycleStatus.ONLINE):
-            raise InvalidStateTransitionError("only online activity can be taken offline")
-        now = utc_now()
-        updated = self.repository.update_status(
-            activity_id=activity_id,
-            lifecycle_status=int(LifecycleStatus.OFFLINE),
-            verification_status=None,
-            review_note=activity.review_note,
-            reviewed_by=activity.reviewed_by,
-            published_at=None,
-            offline_at=now,
-            deleted_at=None,
-            updated_at=now,
-        )
-        self.repository.log_status_transition(
-            activity_id, activity.lifecycle_status, updated.lifecycle_status, "offline", reason, operator_user_id, now
-        )
-        self._bridge_legacy_activity(updated, status=0)
-        return updated
-
-    def delete_activity(self, activity_id: int, operator_user_id: str, reason: str | None) -> Activity:
-        activity = self.get_activity(activity_id)
-        if activity.lifecycle_status == int(LifecycleStatus.DELETED):
-            return activity
-        now = utc_now()
-        updated = self.repository.update_status(
-            activity_id=activity_id,
-            lifecycle_status=int(LifecycleStatus.DELETED),
-            verification_status=None,
-            review_note=activity.review_note,
-            reviewed_by=activity.reviewed_by,
-            published_at=None,
-            offline_at=None,
-            deleted_at=now,
-            updated_at=now,
-        )
-        self.repository.log_status_transition(
-            activity_id, activity.lifecycle_status, updated.lifecycle_status, "delete", reason, operator_user_id, now
-        )
-        self._bridge_legacy_activity(updated, status=0)
-        return updated
-
     # ------------------------------------------------------------------
     # validation
     # ------------------------------------------------------------------
-
-    def _activity_values(self, payload: dict, *, existing: Activity | None) -> dict[str, Any]:
-        def pick(name: str, default: Any = None) -> Any:
-            value = payload.get(name)
-            if value is not None and value != "":
-                return value
-            if existing is not None:
-                return getattr(existing, name)
-            return default
-
-        title = str(pick("title") or "").strip()
-        if not title:
-            raise ValidationError("title is required")
-
-        activity_type = str(pick("activity_type") or "bank")
-        if activity_type not in ACTIVITY_TYPE_LABELS:
-            raise ValidationError("activity_type is not supported")
-        event_type_code = pick("event_type_code")
-        if not event_type_code or event_type_code not in EVENT_TYPE_LABELS:
-            raise ValidationError("event_type_code is not supported")
-        urgency_level_code = str(pick("urgency_level_code") or "normal")
-        if urgency_level_code not in URGENCY_LEVEL_LABELS:
-            raise ValidationError("urgency_level_code is not supported")
-
-        issuer_bank_code = pick("issuer_bank_code")
-        if not issuer_bank_code:
-            raise ValidationError("issuer_bank_code is required")
-        issuer_bank_name = pick("issuer_bank_name")
-        if issuer_bank_name is None and self.catalog_repository is not None:
-            issuer = self.catalog_repository.get_issuer(str(issuer_bank_code))
-            issuer_bank_name = issuer.name if issuer is not None else None
-
-        start_at = parse_datetime(pick("start_at"))
-        end_at = parse_datetime(pick("end_at"))
-        if start_at is None or end_at is None:
-            raise ValidationError("start_at and end_at are required")
-        if start_at >= end_at:
-            raise ValidationError("start_at must be earlier than end_at")
-
-        value_score = pick("value_score")
-        if value_score is not None:
-            value_score = self._coerce_optional_int(value_score, "value_score")
-            if value_score is not None and not 1 <= value_score <= 5:
-                raise ValidationError("value_score must be between 1 and 5")
-
-        estimated_value_amount = self._coerce_optional_amount(pick("estimated_value_amount"), "estimated_value_amount")
-
-        # 卡组织 / 卡种 / 等级限制和 card_products 用同一套 code 词表；只做展示与预筛，
-        # 命中判定始终只看 card_codes 与用户持卡的交集。
-        card_network_code = self._optional_code(pick("card_network_code"), "card_network_code", CARD_NETWORK_LABELS)
-        card_type_restriction = self._optional_code(
-            pick("card_type_restriction"), "card_type_restriction", CARD_TYPE_LABELS
-        )
-        card_level_requirement = self._optional_code(
-            pick("card_level_requirement"), "card_level_requirement", CARD_LEVEL_LABELS
-        )
-        source_type = pick("source_type")
-        if source_type is not None:
-            source_type = str(source_type).strip() or None
-
-        # `card_product_code` 是投稿表单的历史字段（单个 code，允许逗号分隔），
-        # 和 `card_codes` 等价；两者都给时以 `card_codes` 为准。
-        card_codes = payload.get("card_codes")
-        if card_codes is None:
-            card_codes = payload.get("card_product_code")
-        if card_codes is None and existing is not None:
-            card_codes = existing.card_codes
-        card_codes = self._validate_card_codes(card_codes)
-
-        return {
-            "title": title,
-            "summary": pick("summary"),
-            "content": pick("content"),
-            "source_url": pick("source_url"),
-            "deep_link": pick("deep_link"),
-            "landing_page_url": pick("landing_page_url"),
-            "image_url": pick("image_url"),
-            "image_asset_id": self._coerce_optional_int(pick("image_asset_id"), "image_asset_id"),
-            "activity_type": activity_type,
-            "event_type_code": str(event_type_code),
-            "issuer_bank_code": str(issuer_bank_code),
-            "issuer_bank_name": issuer_bank_name,
-            "country_code": pick("country_code"),
-            "region_code": pick("region_code"),
-            "card_network_code": card_network_code,
-            "card_type_restriction": card_type_restriction,
-            "card_level_requirement": card_level_requirement,
-            "source_type": source_type,
-            "reward_detail": pick("reward_detail"),
-            "estimated_value_amount": estimated_value_amount,
-            "participation_condition": pick("participation_condition"),
-            "participation_steps": pick("participation_steps"),
-            "risk_tip": pick("risk_tip"),
-            "value_score": value_score,
-            "urgency_level_code": urgency_level_code,
-            "tags": pick("tags"),
-            "card_codes": card_codes,
-            "submission_source": str(pick("submission_source") or "admin"),
-            "start_at": start_at,
-            "end_at": end_at,
-            "created_by": str(pick("created_by") or "unknown"),
-        }
-
-    def _validate_card_codes(self, raw_values: Any) -> list[str]:
-        if raw_values is None:
-            raise ValidationError("card_codes is required")
-        if isinstance(raw_values, str):
-            raw_values = [item for item in re.split(r"[,\s]+", raw_values) if item]
-        if not isinstance(raw_values, (list, tuple, set)):
-            raise ValidationError("card_codes must be a list of card product codes")
-        codes: list[str] = []
-        for value in raw_values:
-            code = str(value).strip()
-            if not code:
-                continue
-            if code in codes:
-                continue
-            codes.append(code)
-        if not codes:
-            raise ValidationError("card_codes must contain at least one card product code")
-        if self.catalog_repository is None:
-            return codes
-        known = {product.code for product in self.catalog_repository.list_card_products_by_codes(codes)}
-        unknown = [code for code in codes if code not in known]
-        if unknown:
-            raise ValidationError(f"unknown card product codes: {', '.join(unknown)}")
-        return codes
 
     @staticmethod
     def _coerce_positive_int(raw_value: Any, field_name: str, *, default: int, upper_bound: int | None = None) -> int:
@@ -640,20 +360,6 @@ class ActivityService:
         if value < 0:
             raise ValidationError(f"{field_name} must be greater than or equal to 0")
         return value
-
-    @staticmethod
-    def _optional_code(raw_value: Any, field_name: str, vocabulary: dict[str, str]) -> str | None:
-        """校验一个可选 code 必须在给定词表里（和 card_products 共用 code）。"""
-
-        if raw_value is None:
-            return None
-        code = str(raw_value).strip()
-        if not code:
-            return None
-        if code not in vocabulary:
-            raise ValidationError(f"{field_name} is not supported")
-        return code
-
 
 class CardCatalogService:
     def __init__(self, repository: CatalogRepository) -> None:
@@ -1115,18 +821,6 @@ class AccountService:
 
     def list_accounts(self, keyword: str, limit: int = 20) -> list[Account]:
         return self.repository.list_accounts(keyword, limit)
-
-    def update_activity_submission_permission(self, user_uid: str, permission: str) -> Account:
-        normalized = permission.strip()
-        if normalized not in ACTIVITY_SUBMISSION_PERMISSIONS:
-            raise ValidationError("activity_submission_permission is invalid")
-        account = self._must_get_by_uid(user_uid)
-        if account.status == int(AccountStatus.DELETED):
-            raise InvalidStateTransitionError("deleted account cannot be updated")
-        return self.repository.update_account(
-            user_uid,
-            UpdateAccountCommand(activity_submission_permission=normalized),
-        )
 
     # ------------------------------------------------------------------
     # optional email binding (verified by code)

@@ -30,7 +30,6 @@ from .models import (
     Issuer,
     LifecycleStatus,
     UpdateAccountCommand,
-    UpdateActivityCommand,
     UpdateUserCardCommand,
     UserCard,
     UserCardListQuery,
@@ -278,9 +277,6 @@ class MySQLRepository(
             [payload.get(column) for column in columns],
         )
         self._replace_activity_cards(activity_id, card_codes)
-        self.log_status_transition(
-            activity_id, None, payload["lifecycle_status"], "created", None, payload["created_by"], now
-        )
         self._commit()
         activity = self.get_activity(activity_id)
         assert activity is not None
@@ -289,24 +285,6 @@ class MySQLRepository(
     def get_activity(self, activity_id: int) -> Activity | None:
         row = self._fetch_one(f"SELECT {ACTIVITY_COLUMNS} FROM wool_activities WHERE id = %s", (activity_id,))
         return None if row is None else self._to_activity(row)
-
-    def update_activity(self, activity_id: int, command: UpdateActivityCommand) -> Activity:
-        payload = {key: value for key, value in asdict(command).items() if value is not None}
-        card_codes = payload.pop("card_codes", None)
-        if payload:
-            payload["updated_at"] = utc_now()
-            assignments = ", ".join(f"{column} = %s" for column in payload)
-            self._execute(
-                f"UPDATE wool_activities SET {assignments} WHERE id = %s",
-                [*payload.values(), activity_id],
-            )
-        if card_codes is not None:
-            self._replace_activity_cards(activity_id, card_codes)
-        self._commit()
-        activity = self.get_activity(activity_id)
-        if activity is None:
-            raise KeyError(f"activity {activity_id} not found")
-        return activity
 
     def update_status(
         self,
@@ -347,26 +325,6 @@ class MySQLRepository(
         if activity is None:
             raise KeyError(f"activity {activity_id} not found")
         return activity
-
-    def log_status_transition(
-        self,
-        activity_id: int,
-        from_status: int | None,
-        to_status: int,
-        reason_code: str,
-        reason_detail: str | None,
-        operator_user_id: str | None,
-        created_at: datetime,
-    ) -> None:
-        self._execute(
-            """
-            INSERT INTO wool_activity_status_logs
-              (activity_id, from_status, to_status, reason_code, reason_detail, operator_user_id, created_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
-            """,
-            (activity_id, from_status, to_status, reason_code, reason_detail, operator_user_id, created_at),
-        )
-        self._commit()
 
     def list_activities(self, query: ActivityListQuery) -> ActivityListResult:
         where = ["1 = 1"]
@@ -926,7 +884,7 @@ class MySQLRepository(
             """
             INSERT INTO users
               (user_uid, username, password_hash, email, email_verified, status, push_email_enabled,
-               push_min_value_amount, activity_submission_permission, pending_email,
+               push_min_value_amount, pending_email,
                pending_email_verified, closed_at, deleted_at, created_at, updated_at)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s)
             """,
@@ -939,7 +897,6 @@ class MySQLRepository(
                 command.status,
                 command.push_email_enabled,
                 command.push_min_value_amount,
-                command.activity_submission_permission,
                 command.pending_email,
                 command.pending_email_verified,
                 now,
@@ -1291,7 +1248,6 @@ class MySQLRepository(
             push_min_value_amount=(
                 float(row["push_min_value_amount"]) if row["push_min_value_amount"] is not None else None
             ),
-            activity_submission_permission=row["activity_submission_permission"],
             pending_email=row["pending_email"],
             pending_email_verified=int(row["pending_email_verified"]),
             closed_at=parse_datetime(row["closed_at"]),

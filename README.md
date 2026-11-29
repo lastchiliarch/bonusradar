@@ -52,7 +52,7 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 
 种子数据在 `app/card_catalog_seed.py`（19 家发卡行、31 张常见卡）。上线前请按目标用户持卡情况继续补充。
 
-**没有管理后台，也没有管理接口**：补卡、发活动、上下线、审核用户投稿和卡请求都直接改库，
+**没有管理后台，也没有管理接口**：补卡、发活动、上下线和卡请求都直接改库（或走导入 CLI），
 常用 SQL 模板见 `docs/ops-runbook.md`。
 
 ## 启动
@@ -64,7 +64,7 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 
 ## 推送（独立任务）
 
-绑卡、投稿这些用户操作只写库，不发邮件。命中推送是离线任务，按需手动跑或挂 cron：
+绑卡这类用户操作只写库，不发邮件。命中推送是离线任务，按需手动跑或挂 cron：
 
 ```bash
 .venv/bin/python -m app.main dispatch-pushes --activity-id 123   # 上线活动后推给命中用户
@@ -89,9 +89,6 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 | POST | `/api/user/cards` | 绑卡 `{product_code, nickname?}` |
 | PUT | `/api/user/cards/{id}` | 改昵称 `{nickname}`（其他字段只读） |
 | POST | `/api/user/card-requests` | 提交"我想要这张卡"给运营 |
-| POST | `/api/user/activities` | 用户投稿活动（需审核） |
-| GET | `/api/user/activities` | 我投稿的活动 |
-| POST | `/api/user/uploads/images` | 上传活动截图 |
 
 完整路由见 `app/http_app.py`。
 
@@ -123,7 +120,7 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 
 ## 文档
 
-- `docs/ops-runbook.md` — 运营手册：直接改库的 SQL 模板（补卡、发活动、上下线、审核）
+- `docs/ops-runbook.md` — 运营手册：直接改库的 SQL 模板（补卡、发新表活动、上下线、自检）
 - `docs/card-and-activity-model.md` — 卡与活动数据模型（当前实现）
 - `docs/mysql-schema.sql` — MySQL DDL
 - `docs/auth.md` — 账号与登录（用户名/密码、可选邮箱）
@@ -132,6 +129,6 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 ## 已知遗留
 
 - 管理后台已整体移除（页面、`/api/admin/*`、`admin_users` 表）。运营维护改为直接改库。
-- 用户投稿和"我想要这张卡"仍会入库排队，时效取决于人工处理（见 `docs/ops-runbook.md`）。
+- "我想要这张卡"仍会入库排队，时效取决于人工处理（见 `docs/ops-runbook.md`）。
 - 活动截图 LLM 解析（原 `app/activity_parser.py`）已删除，`ACTIVITY_PARSE_*` 配置与 `openai` 依赖同步移除。
 - Magic Link 登录已移除：注册/登录改为用户名 + 密码，邮箱改为可选并可用于推送。

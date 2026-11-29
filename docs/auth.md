@@ -62,7 +62,7 @@ PATCH /api/account/push-preferences    {push_email_enabled, push_min_value_amoun
 users(
   id, user_uid, username UNIQUE, password_hash,
   email NULL, email_verified, status,
-  push_email_enabled, push_min_value_amount, activity_submission_permission,
+  push_email_enabled, push_min_value_amount,
   pending_email, pending_email_verified, closed_at, deleted_at, created_at, updated_at
 )
 
