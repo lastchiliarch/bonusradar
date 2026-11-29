@@ -70,8 +70,8 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 .venv/bin/python -m app.main dispatch-pushes --activity-id 123   # 上线活动后推给命中用户
 ```
 
-命令幂等（`activity_push_dispatches` / `activity_index_push_dispatches` 挡重复），
-明细见 `docs/ops-runbook.md` 第 8 节。
+命令幂等（`activity_index_push_dispatches` 挡重复），走新表索引匹配。
+旧表的卡交集推送已下线，明细见 `docs/ops-runbook.md` 第 8 节。
 
 ## 主要接口
 
@@ -129,7 +129,6 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 - `docs/mysql-schema.sql` — MySQL DDL
 - `docs/auth.md` — 账号与登录（用户名/密码、可选邮箱）
 - `docs/resend-integration-guide.md`
-- `docs/observability-plan.md`
 
 ## 已知遗留
 

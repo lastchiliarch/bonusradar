@@ -124,7 +124,7 @@ class ActivityRepository(ABC):
     ) -> None:
         raise NotImplementedError
 
-    # -- 新表推送 / 领奖提醒（独立 dispatch 表，避免与旧表 id 撞号） --
+    # -- 新表推送（独立 dispatch 表，避免与旧表 id 撞号） --
 
     @abstractmethod
     def load_activity_rows(self) -> list[dict[str, Any]]:
@@ -146,7 +146,6 @@ class ActivityRepository(ABC):
     ) -> None:
         raise NotImplementedError
 
-
     @abstractmethod
     def set_activity_cards(self, activity_id: int, card_codes: list[str]) -> None:
         raise NotImplementedError
@@ -157,16 +156,6 @@ class ActivityRepository(ABC):
 
     @abstractmethod
     def list_activities_for_card_codes(self, card_codes: list[str]) -> list[Activity]:
-        raise NotImplementedError
-
-    @abstractmethod
-    def list_push_targets(self, activity_id: int | None, user_id: str | None) -> list[dict[str, Any]]:
-        raise NotImplementedError
-
-    @abstractmethod
-    def record_push_dispatch(
-        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
-    ) -> None:
         raise NotImplementedError
 
     @abstractmethod

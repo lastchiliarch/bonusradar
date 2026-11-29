@@ -56,12 +56,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     push_parser.add_argument("--activity-id", type=int, default=None)
     push_parser.add_argument("--user-id", default=None)
     push_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
-    push_parser.add_argument(
-        "--source",
-        default="auto",
-        choices=["auto", "legacy", "activity"],
-        help="auto = 新表有数据走新表（索引匹配），否则走旧表（卡交集）",
-    )
 
     parser.set_defaults(command="serve", host="127.0.0.1", port=8000, backend=None)
     return parser.parse_args(argv)
@@ -128,18 +122,9 @@ def main() -> None:
 
     if args.command == "dispatch-pushes":
         services = build_services(repository)
-        user_card_service = services["user_card_service"]
-        source = getattr(args, "source", "auto")
-        if source == "auto":
-            source = services["service"].public_activity_source()
-        if source == "activity":
-            result = user_card_service.dispatch_index_push_notifications(
-                activity_id=args.activity_id, user_id=args.user_id
-            )
-        else:
-            result = user_card_service.dispatch_push_notifications(
-                activity_id=args.activity_id, user_id=args.user_id
-            )
+        result = services["user_card_service"].dispatch_index_push_notifications(
+            activity_id=args.activity_id, user_id=args.user_id
+        )
         print(f"dispatched={result.dispatched} skipped={result.skipped} failed={result.failed}")
         return
 

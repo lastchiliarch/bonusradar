@@ -70,7 +70,6 @@ class MemoryRepository(
         self.index_push_dispatches: set[tuple[int, str]] = set()
         self.activity_cards: dict[int, list[str]] = {}
         self.activity_status_logs: list[dict[str, Any]] = []
-        self.push_dispatches: set[tuple[int, str]] = set()
         self.file_assets: dict[int, FileAsset] = {}
 
         self.issuers: dict[str, Issuer] = {}
@@ -353,33 +352,6 @@ class MemoryRepository(
         ]
         rows.sort(key=lambda row: (row["end_at"], -(row["value_score"] or 0), -row["id"]))
         return [self._to_activity(row) for row in rows]
-
-    def list_push_targets(self, activity_id: int | None, user_id: str | None) -> list[dict[str, Any]]:
-        targets: list[dict[str, Any]] = []
-        for row in self.activities.values():
-            if row["lifecycle_status"] != int(LifecycleStatus.ONLINE):
-                continue
-            if activity_id is not None and row["id"] != activity_id:
-                continue
-            codes = set(self.activity_cards.get(row["id"], []))
-            if not codes:
-                continue
-            for card in self.user_cards.values():
-                if card["deleted_at"] is not None or card["product_code"] not in codes:
-                    continue
-                if user_id is not None and card["user_id"] != user_id:
-                    continue
-                if (row["id"], card["user_id"]) in self.push_dispatches:
-                    continue
-                target = {"activity_id": row["id"], "user_id": card["user_id"]}
-                if target not in targets:
-                    targets.append(target)
-        return targets
-
-    def record_push_dispatch(
-        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
-    ) -> None:
-        self.push_dispatches.add((activity_id, user_id))
 
     def create_file_asset(
         self,

@@ -185,7 +185,6 @@ SQLite 表：
    - webhook 事件到业务状态映射
    - 邮件发送记录表
    - Resend message id 与业务动作关联
-   - OpenTelemetry trace 接入点
 
 ## 9. 推荐的下一步
 

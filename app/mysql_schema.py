@@ -136,15 +136,6 @@ CREATE TABLE IF NOT EXISTS `wool_activity_status_logs` (
   KEY `idx_status_logs_activity` (`activity_id`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `activity_push_dispatches` (
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `user_id` VARCHAR(64) NOT NULL,
-  `email_log_id` BIGINT UNSIGNED DEFAULT NULL,
-  `sent_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`activity_id`, `user_id`),
-  KEY `idx_push_dispatches_user` (`user_id`, `sent_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `activity_id` BIGINT UNSIGNED NOT NULL,
   `user_id` VARCHAR(64) NOT NULL,
@@ -437,4 +428,6 @@ MYSQL_TABLE_DROPS: tuple[str, ...] = (
     # 领奖提醒功能已整体移除，残留的去重表一并清掉
     "activity_claim_dispatches",
     "activity_index_claim_dispatches",
+    # 旧表推送已下线，去重表不再使用
+    "activity_push_dispatches",
 )

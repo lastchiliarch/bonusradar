@@ -592,41 +592,6 @@ class MySQLRepository(
         )
         return self._to_activities(rows)
 
-    def list_push_targets(self, activity_id: int | None, user_id: str | None) -> list[dict[str, Any]]:
-        where = ["a.lifecycle_status = %s", "d.activity_id IS NULL"]
-        values: list[Any] = [int(LifecycleStatus.ONLINE)]
-        if activity_id is not None:
-            where.append("a.id = %s")
-            values.append(activity_id)
-        if user_id is not None:
-            where.append("uc.user_id = %s")
-            values.append(user_id)
-        rows = self._fetch_all(
-            f"""
-            SELECT DISTINCT a.id AS activity_id, uc.user_id AS user_id
-            FROM wool_activities a
-            JOIN activity_cards ac ON ac.activity_id = a.id
-            JOIN user_cards uc ON uc.product_code = ac.product_code AND uc.deleted_at IS NULL
-            LEFT JOIN activity_push_dispatches d ON d.activity_id = a.id AND d.user_id = uc.user_id
-            WHERE {' AND '.join(where)}
-            """,
-            values,
-        )
-        return rows
-
-    def record_push_dispatch(
-        self, activity_id: int, user_id: str, email_log_id: int | None, sent_at: datetime
-    ) -> None:
-        self._execute(
-            """
-            INSERT INTO activity_push_dispatches (activity_id, user_id, email_log_id, sent_at)
-            VALUES (%s, %s, %s, %s)
-            ON DUPLICATE KEY UPDATE sent_at = VALUES(sent_at), email_log_id = VALUES(email_log_id)
-            """,
-            (activity_id, user_id, email_log_id, sent_at),
-        )
-        self._commit()
-
     def create_file_asset(
         self,
         *,

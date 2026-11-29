@@ -949,55 +949,13 @@ class UserCardService:
             recipient_email=account.email,
         )
 
-    def dispatch_push_notifications(
-        self, activity_id: int | None = None, user_id: str | None = None
-    ) -> PushDispatchResult:
-        if self.account_service is None:
-            raise ValidationError("account service is not configured")
-        if self.activity_repository is None:
-            raise ValidationError("activity repository is not configured")
-        targets = self.activity_repository.list_push_targets(activity_id, user_id)
-        dispatched = 0
-        skipped = 0
-        failed = 0
-        for target in targets:
-            target_user_id = target["user_id"]
-            target_activity_id = target["activity_id"]
-            try:
-                account = self.account_service.get_profile(target_user_id)
-                if account.push_email_enabled != 1:
-                    skipped += 1
-                    continue
-                activity = self.activity_repository.get_activity(target_activity_id)
-                if activity is None:
-                    skipped += 1
-                    continue
-                cards = self.repository.list_all_user_cards(target_user_id)
-                matched = [card for card in cards if card.product_code in activity.card_codes]
-                if not matched:
-                    skipped += 1
-                    continue
-                card_names = "、".join(card.alias or card.product_name or card.product_code for card in matched)
-                reward = activity.reward_detail or activity.summary or "请进入活动页查看详情"
-                subject = f"Bonusraders 新活动：{activity.title}"
-                text = f"{account.email}，你持有的 {card_names} 命中了新活动：\n\n{activity.title}\n{reward}"
-                email_log_id = self._send_email(account.email, "activity_push", subject, text)
-                self.activity_repository.record_push_dispatch(
-                    target_activity_id, target_user_id, email_log_id, utc_now()
-                )
-                dispatched += 1
-            except Exception:
-                failed += 1
-        return PushDispatchResult(dispatched=dispatched, skipped=skipped, failed=failed)
-
     def dispatch_index_push_notifications(
         self, activity_id: int | None = None, user_id: str | None = None
     ) -> PushDispatchResult:
         """新表推送：用索引匹配算目标（卡 ∩ 地区 ∩ 发卡地 ∩ 等级 ∩ 名额）。
 
-        与旧 ``dispatch_push_notifications`` 并行，写独立的
-        ``activity_index_push_dispatches``，避免两套 id 空间在同一个去重表里撞号。
-        幂等：已推送过的 (activity, user) 不会重复发信。
+        去重写 ``activity_index_push_dispatches``；已推送过的 (activity, user)
+        不会重复发信。旧表的卡交集推送已下线。
         """
 
         from .activity_matcher import MatchContext, get_engine

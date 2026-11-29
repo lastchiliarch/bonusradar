@@ -118,7 +118,7 @@ class ActivityReloader:
         self._last_error: str | None = None
         self._last_checked_at: float = 0.0
 
-    # -- 可观测 ----------------------------------------------------------
+    # -- 运行统计 ---------------------------------------------------------
 
     def stats(self) -> dict[str, Any]:
         return {

@@ -125,15 +125,6 @@ CREATE TABLE IF NOT EXISTS `wool_activity_status_logs` (
   KEY `idx_status_logs_activity` (`activity_id`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `activity_push_dispatches` (
-  `activity_id` BIGINT UNSIGNED NOT NULL,
-  `user_id` VARCHAR(64) NOT NULL,
-  `email_log_id` BIGINT UNSIGNED DEFAULT NULL,
-  `sent_at` DATETIME(3) NOT NULL,
-  PRIMARY KEY (`activity_id`, `user_id`),
-  KEY `idx_push_dispatches_user` (`user_id`, `sent_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS `activity_index_push_dispatches` (
   `activity_id` BIGINT UNSIGNED NOT NULL,
   `user_id` VARCHAR(64) NOT NULL,

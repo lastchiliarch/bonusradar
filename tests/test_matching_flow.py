@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import unittest
 
-from app.models import UpdateAccountCommand
 from tests.support import HarnessTestCase
 
 
@@ -55,33 +54,6 @@ class MatchingFlowTest(HarnessTestCase):
         self.assertEqual(201, response.status_code, response.text)
         self.assertEqual([], self.h.email_sender.activity_messages)
 
-        result = self.h.user_card_service.dispatch_push_notifications()
-        self.assertEqual(1, result.dispatched)
-        self.assertEqual(1, len(self.h.email_sender.activity_messages))
-
-    def test_push_dispatch_is_idempotent_per_user_and_activity(self) -> None:
-        self.h.bind_card(self.user_id, "hsbc_hk_pulse")
-        activity = self.h.create_online_activity()
-
-        first = self.h.user_card_service.dispatch_push_notifications(activity_id=activity.id)
-        self.assertEqual(1, first.dispatched)
-        self.assertEqual(1, len(self.h.email_sender.activity_messages))
-
-        second = self.h.user_card_service.dispatch_push_notifications(activity_id=activity.id)
-        self.assertEqual(0, second.dispatched)
-        self.assertEqual(1, len(self.h.email_sender.activity_messages))
-
-    def test_push_respects_preference(self) -> None:
-        self.h.repository.update_account(
-            self.user_id, UpdateAccountCommand(push_email_enabled=0)
-        )
-        self.h.bind_card(self.user_id, "hsbc_hk_pulse")
-        activity = self.h.create_online_activity()
-        result = self.h.user_card_service.dispatch_push_notifications(activity_id=activity.id)
-        self.assertEqual(0, result.dispatched)
-        self.assertEqual(1, result.skipped)
-        self.assertEqual([], self.h.email_sender.activity_messages)
-
     def test_notify_endpoint_sends_one_digest_email(self) -> None:
         self.h.bind_card(self.user_id, "hsbc_hk_pulse")
         self.h.create_online_activity(title="活动一")
@@ -93,12 +65,6 @@ class MatchingFlowTest(HarnessTestCase):
         self.assertTrue(response.json()["sent"])
         self.assertEqual(2, response.json()["matched_total"])
         self.assertEqual(1, len(self.h.email_sender.activity_messages))
-
-    def test_dispatch_push_for_online_activity(self) -> None:
-        self.h.bind_card(self.user_id, "hsbc_hk_pulse")
-        self.h.create_online_activity()
-        result = self.h.user_card_service.dispatch_push_notifications()
-        self.assertEqual(1, result.dispatched)
 
 
 if __name__ == "__main__":

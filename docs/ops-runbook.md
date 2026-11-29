@@ -386,26 +386,18 @@ WHERE username = 'alice';
 绑卡、投稿接口只写库，不发任何邮件。推送是离线任务，想发就手动跑（也可挂 cron）：
 
 ```bash
-# 上线新活动后给命中用户发通知（auto：新表有数据走新表，否则走旧表）
+# 上线新活动后给命中用户发通知
 .venv/bin/python -m app.main dispatch-pushes --activity-id 123
-
-# 指定数据源（回滚/对账时用）
-.venv/bin/python -m app.main dispatch-pushes --source legacy
-.venv/bin/python -m app.main dispatch-pushes --source activity
 
 # 不给全量用户发，只补某个人
 .venv/bin/python -m app.main dispatch-pushes --user-id user_abc
 ```
 
-`--source` 的三档与公共页一致：
+推送只有一条链路：新表 + 索引匹配（卡 ∩ 地区 ∩ 发卡地 ∩ 等级 ∩ 名额），
+去重表 `activity_index_push_dispatches`。**旧表的卡交集推送已下线**，相关代码与
+`activity_push_dispatches` 表都会在升级时清掉。
 
-| 值 | 推送依据 |
-|---|---|
-| `auto`（默认） | 新表有数据 → 索引匹配（卡 ∩ 地区 ∩ 发卡地 ∩ 等级 ∩ 名额），否则旧表卡交集 |
-| `activity` | 强制用新表 + 索引匹配，去重表 `activity_index_push_dispatches` |
-| `legacy` | 强制旧表，去重表 `activity_push_dispatches` |
-
-两条推送都幂等，输出形如 `dispatched=3 skipped=1 failed=0`。新表推送还会尊重：
+命令幂等，输出形如 `dispatched=3 skipped=1 failed=0`，并尊重：
 
 * `users.push_email_enabled` / `push_min_value_amount`（月化价值门槛）；
 * 用户省市与卡的 `issue_region`（地区/分行不符不推）；
