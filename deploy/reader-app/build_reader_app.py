@@ -77,37 +77,18 @@ def resolve_groups(groups_arg: str | None) -> list[str]:
     return groups
 
 
-def resolve_group_entries(groups: list[str], reader_source: Path, account_id: str, root_name: str) -> list[dict]:
-    """构建期把群名解析成 (username, display_name)，运行期就不需要任何群搜索。"""
+POLICY_FILE = Path.home() / "Library/Application Support/BonusRadar/reader-policy.json"
 
-    import importlib.util
 
-    spec = importlib.util.spec_from_file_location("_build_reader", reader_source)
-    if spec is None or spec.loader is None:
-        raise SystemExit(f"无法加载 reader：{reader_source}")
-    module = importlib.util.module_from_spec(spec)
-    # dataclasses 需要模块先登记到 sys.modules 才能解析注解
-    import sys as _sys
+def write_policy(groups: list[str]) -> Path:
+    """群白名单写到 app 外面：加群/删群只改这个文件，不用重建、不用重新授权。"""
 
-    _sys.modules["_build_reader"] = module
-    spec.loader.exec_module(module)
-
-    root = Path.home() / "Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files"
-    account = module.discover_account(root, root_name)
-    if account.account_id != account_id:
-        raise SystemExit(f"账号不符：{account.account_id} != {account_id}")
-    reader = module.WeChatReader(account)
-
-    entries = []
-    for group in groups:
-        try:
-            resolved = reader.resolve_group(group)
-        except Exception as error:  # noqa: BLE001
-            raise SystemExit(f"群名无法唯一解析：{group}（{error}）")
-        entries.append(
-            {"name": group, "display_name": resolved["display_name"], "username": resolved["username"]}
-        )
-    return entries
+    POLICY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    POLICY_FILE.write_text(
+        json.dumps({"groups": groups}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    POLICY_FILE.chmod(0o600)
+    return POLICY_FILE
 
 
 def patch_reader_for_bundled_sqlcipher(reader: Path) -> None:
@@ -150,7 +131,7 @@ def bundle_dylibs(runtime_library: Path, frameworks: Path, runtime: Path) -> set
     return handled
 
 
-def build(dest: Path, groups: list[dict], account: str, root_name: str, reader_source: Path) -> Path:
+def build(dest: Path, account: str, root_name: str, reader_source: Path) -> Path:
     for path in (reader_source, HERE / "activity_entry.py", HERE / "main.c"):
         if not path.is_file():
             raise SystemExit(f"缺少构建输入：{path}")
@@ -178,18 +159,9 @@ def build(dest: Path, groups: list[dict], account: str, root_name: str, reader_s
     shutil.copy2(reader_source, resources / "wechat_reader.py")
     patch_reader_for_bundled_sqlcipher(resources / "wechat_reader.py")
     shutil.copy2(HERE / "activity_entry.py", resources / "activity_entry.py")
-    (resources / "reader_policy.json").write_text(
-        json.dumps(
-            {
-                "account": account,
-                "root_name": root_name,
-                "groups": groups,
-                "built_at": dt.datetime.now().isoformat(timespec="seconds"),
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
+    # 只把「账号 + 容器目录」烧进签名：这两个改了必须重建（安全边界）
+    (resources / "reader_bundle.json").write_text(
+        json.dumps({"account": account, "root_name": root_name}, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
@@ -281,22 +253,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root-name", help="容器数据目录名（默认自动探测）")
     parser.add_argument("--reader", default=str(DEFAULT_READER), help="wechat_reader.py 路径")
     parser.add_argument("--dest", default=str(Path.home() / f"Applications/{APP_NAME}.app"))
+    parser.add_argument(
+        "--sync-only",
+        action="store_true",
+        help="只把群白名单写进 app 的配置文件（不重建、不用重新授权）",
+    )
     args = parser.parse_args(argv)
+
+    if args.sync_only:
+        policy_file = write_policy(resolve_groups(args.groups))
+        print(f"群白名单已同步：{policy_file}（{len(resolve_groups(args.groups))} 个群）")
+        return 0
 
     account, detected = resolve_account(args.account)
     root_name = args.root_name or detected
     if not re.fullmatch(rf"{re.escape(account)}[A-Za-z0-9_]*", root_name):
         raise SystemExit(f"root-name 与账号不匹配：{root_name}")
     groups = resolve_groups(args.groups)
-    entries = resolve_group_entries(groups, Path(args.reader).expanduser(), account, root_name)
+    policy_file = write_policy(groups)
 
-    dest = build(Path(args.dest).expanduser(), entries, account, root_name, Path(args.reader).expanduser())
+    dest = build(Path(args.dest).expanduser(), account, root_name, Path(args.reader).expanduser())
     print("已安装：", dest)
     print("账号：", account, "| 容器：", root_name)
-    for entry in entries:
-        print(f"允许读取：{entry['name']} → {entry['display_name']}（{entry['username']}）")
+    print("群白名单（配置，不在签名里）：", policy_file)
+    for group in groups:
+        print("  -", group)
     print()
-    print("下一步（只需一次）：")
+    print("下一步（只需一次，之后改群不用重建）：")
     print("  系统设置 → 隐私与安全性 → 完全磁盘访问权限 → + → 选这个 app")
     print(f"  验证：'{dest}/Contents/MacOS/{APP_NAME}' --check")
     return 0

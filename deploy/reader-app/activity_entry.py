@@ -3,7 +3,8 @@
 刻意**不实现**任何其它能力：
 * 不能切账号 / 指定数据目录（账号与容器路径在构建时写死）；
 * 不能搜索群、枚举成员、按人读消息；
-* 只能读 ``reader_policy.json`` 里登记的群，群名必须完全一致；
+* 只能读 ``~/Library/Application Support/BonusRadar/reader-policy.json`` 里登记的群，
+  群名必须完全一致（该文件是配置，加群/删群不用重建 app、不用重新授权）；
 * 只能按「时间窗（≤ 26 小时）」或「最近 N 条（≤ 1500）」两种方式取数；
 * 不读 env、不吃 sys.path，代码全部来自签名 bundle 自己（见 main.c）。
 
@@ -23,40 +24,74 @@ import sys
 from zoneinfo import ZoneInfo
 
 RESOURCES = Path(__file__).resolve().parent
+#: 群白名单是**配置**，不进签名 bundle：加群/删群只改这个文件，不重建、不重新授权
+POLICY_FILE = Path.home() / "Library/Application Support/BonusRadar/reader-policy.json"
 TIMEZONE = ZoneInfo("Asia/Shanghai")
 MAX_SPAN_SECONDS = 26 * 3600
 MAX_LATEST = 1500
 ALLOWED_FIELDS = {"group", "since", "until", "latest"}
 
 
-def load_policy() -> dict:
-    policy = json.loads((RESOURCES / "reader_policy.json").read_text(encoding="utf-8"))
-    if not isinstance(policy, dict):
-        raise ValueError("invalid policy")
-    account = policy.get("account")
-    root_name = policy.get("root_name")
-    groups = policy.get("groups")
+def load_bundle() -> dict:
+    """签名 bundle 里的不可变部分：账号 + 容器目录（构建期写死，改不了）。"""
+
+    bundle = json.loads((RESOURCES / "reader_bundle.json").read_text(encoding="utf-8"))
+    if not isinstance(bundle, dict) or set(bundle) != {"account", "root_name"}:
+        raise ValueError("invalid bundle")
+    account = bundle["account"]
+    root_name = bundle["root_name"]
     if not isinstance(account, str) or not account.startswith("wxid_"):
-        raise ValueError("invalid policy")
+        raise ValueError("invalid bundle")
     if not isinstance(root_name, str) or not root_name.startswith(account):
+        raise ValueError("invalid bundle")
+    return bundle
+
+
+def load_groups() -> list[str]:
+    """外部可改的群白名单。
+
+    只在 ``~/Library/Application Support/BonusRadar/reader-policy.json`` 一个位置，
+    结构必须严格是 ``{"groups": ["群名", ...]}``：不认通配、不认正则、不认路径。
+    """
+
+    try:
+        policy = json.loads(POLICY_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        raise ValueError("policy missing") from None
+    if not isinstance(policy, dict) or set(policy) != {"groups"}:
         raise ValueError("invalid policy")
-    if not isinstance(groups, list) or not groups:
+    groups = policy["groups"]
+    if not isinstance(groups, list) or not groups or not all(isinstance(g, str) and g for g in groups):
         raise ValueError("invalid policy")
-    for entry in groups:
-        if not isinstance(entry, dict) or set(entry) != {"name", "display_name", "username"}:
-            raise ValueError("invalid policy")
-        if not all(isinstance(entry[key], str) and entry[key] for key in entry):
-            raise ValueError("invalid policy")
-    return policy
+    if len(groups) > 20 or any(len(g) > 64 for g in groups):
+        raise ValueError("invalid policy")
+    return groups
 
 
-def match_group(requested: str, policy: dict) -> dict:
-    """只能命中构建期登记的群；别名与真实群名都接受，但绝不做模糊搜索。"""
+def match_group(requested: str, groups: list[str]) -> str:
+    """只接受白名单里的**完整群名**，不做模糊/前缀/正则匹配。"""
 
-    for entry in policy["groups"]:
-        if requested in (entry["name"], entry["display_name"]):
-            return entry
-    raise ValueError("invalid group")
+    if requested not in groups:
+        raise ValueError("invalid group")
+    return requested
+
+
+def resolve_group_username(reader, name: str) -> tuple[str, str]:
+    """把白名单里的群名换成 chatroom id。
+
+    先按真实群名精确匹配；群名带后缀/表情（``京东商城刷卡🚘``）时退一步用「包含」
+    匹配，但**必须唯一命中**，命中 0 个或多个都算失败——绝不猜。
+    """
+
+    candidates = [item for item in reader.groups(name, limit=20) if isinstance(item, dict)]
+    exact = [item for item in candidates if str(item.get("display_name")) == name]
+    if len(exact) == 1:
+        return str(exact[0]["username"]), str(exact[0]["display_name"])
+
+    partial = [item for item in candidates if name in str(item.get("display_name") or "")]
+    if len(partial) == 1:
+        return str(partial[0]["username"]), str(partial[0]["display_name"])
+    raise ValueError("group not resolvable")
 
 
 def load_reader():
@@ -79,7 +114,7 @@ def _timestamp(value: str) -> int:
     return int(parsed.timestamp())
 
 
-def validate_request(request: object, policy: dict) -> dict:
+def validate_request(request: object, groups: list[str]) -> dict:
     """三种取数方式，别的一律拒绝：
 
     * ``{"group", "latest"}``            —— 最近 N 条
@@ -92,7 +127,7 @@ def validate_request(request: object, policy: dict) -> dict:
     group = request.get("group")
     if not isinstance(group, str):
         raise ValueError("invalid group")
-    match_group(group, policy)
+    match_group(group, groups)
 
     latest = request.get("latest")
     since_raw = request.get("since")
@@ -121,25 +156,26 @@ def validate_request(request: object, policy: dict) -> dict:
     return {"group": group, "since": since, "until": until, "latest": None}
 
 
-def read_messages(request: dict, policy: dict) -> dict:
+def read_messages(request: dict, groups: list[str], bundle: dict) -> dict:
     module = load_reader()
     root = Path.home() / "Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files"
-    account = module.discover_account(root, policy["root_name"])
-    expected = root / policy["root_name"]
-    if account.account_id != policy["account"] or Path(account.data_root).resolve() != expected.resolve():
+    account = module.discover_account(root, bundle["root_name"])
+    expected = root / bundle["root_name"]
+    if account.account_id != bundle["account"] or Path(account.data_root).resolve() != expected.resolve():
         raise ValueError("account mismatch")
 
-    entry = match_group(request["group"], policy)
+    group_name = match_group(request["group"], groups)
     reader = module.WeChatReader(account)
+    username, display_name = resolve_group_username(reader, group_name)
     messages = reader.messages(
-        entry["username"],
+        username,
         request["latest"],
         since_timestamp=request["since"],
         until_timestamp=request["until"],
         timezone=TIMEZONE,
     )
     return {
-        "group": {"username": entry["username"], "display_name": entry["display_name"], "name": entry["name"]},
+        "group": {"username": username, "display_name": display_name, "name": group_name},
         "messages": messages,
     }
 
@@ -153,19 +189,24 @@ def emit(payload: dict) -> None:
 def main() -> int:
     argv = sys.argv[1:]
     try:
-        policy = load_policy()
+        bundle = load_bundle()
     except Exception:  # noqa: BLE001 - 任何异常都不暴露内部细节
         emit({"ok": False, "error": "internal error"})
         return 1
 
     if argv == ["--check"]:
+        try:
+            groups = load_groups()
+        except ValueError as error:
+            emit({"ok": False, "error": str(error)[:200]})
+            return 1
         emit(
             {
                 "ok": True,
                 "data": {
-                    "account": policy["account"],
-                    "groups": [entry["name"] for entry in policy["groups"]],
-                    "display_names": [entry["display_name"] for entry in policy["groups"]],
+                    "account": bundle["account"],
+                    "policy_file": str(POLICY_FILE),
+                    "groups": groups,
                 },
             }
         )
@@ -175,10 +216,11 @@ def main() -> int:
         return 64
 
     try:
+        groups = load_groups()
         raw = sys.stdin.buffer.read(16384).decode("utf-8")
         request = json.loads(raw)
-        parsed = validate_request(request, policy)
-        data = read_messages(parsed, policy)
+        parsed = validate_request(request, groups)
+        data = read_messages(parsed, groups, bundle)
     except json.JSONDecodeError:
         emit({"ok": False, "error": "invalid json"})
         return 65

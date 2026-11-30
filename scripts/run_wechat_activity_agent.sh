@@ -48,11 +48,24 @@ case "$MODE" in
   *) echo "WECHAT_ACTIVITY_MODE 只能是 remote 或 local" >&2; exit 2 ;;
 esac
 
+# 群白名单是 app 的外部配置：每轮从 WECHAT_ACTIVITY_GROUPS 同步一次，
+# 加群/删群只改这里，不用重建 app、不用重新授权（失败不阻塞本轮）
+if [ -n "${WECHAT_READER_APP:-}" ]; then
+  .venv/bin/python deploy/reader-app/build_reader_app.py --sync-only >/dev/null 2>&1 || \
+    echo "[$(date '+%F %T')] 警告：群白名单同步失败，沿用 app 里的旧配置" >&2
+fi
+
 LOCK="log/.wechat-activity.lock"
 mkdir -p log
 if ! mkdir "$LOCK" 2>/dev/null; then
-  echo "[$(date '+%F %T')] another run is in progress" >&2
-  exit 0
+  if find "$LOCK" -maxdepth 0 -mmin +30 | grep -q .; then
+    echo "[$(date '+%F %T')] 清理超过 30 分钟的僵尸锁" >&2
+    rmdir "$LOCK" 2>/dev/null || true
+  fi
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    echo "[$(date '+%F %T')] another run is in progress" >&2
+    exit 0
+  fi
 fi
 trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 
@@ -78,9 +91,11 @@ if [ "$MODE" = remote ]; then
   # ps / /proc/<pid>/cmdline 对同机其他用户可见
   args+=(--remote-url "$ACTIVITY_MCP_URL")
 fi
+[ -n "${WECHAT_READER_APP:-}" ] && args+=(--reader-app "$WECHAT_READER_APP")
 [ -n "${WECHAT_ACTIVITY_AMBIGUOUS_LOG:-}" ] && args+=(--ambiguous-log "$WECHAT_ACTIVITY_AMBIGUOUS_LOG")
 [ -n "${WECHAT_ACTIVITY_STATE:-}" ] && args+=(--state-file "$WECHAT_ACTIVITY_STATE")
 [ -n "${WECHAT_ACTIVITY_OUTPUT:-}" ] && args+=(--output "$WECHAT_ACTIVITY_OUTPUT")
 
-echo "[$(date '+%F %T')] mode=$MODE dry_run=$DRY_RUN groups=${WECHAT_ACTIVITY_GROUPS}"
-exec .venv/bin/python scripts/wechat_activity_ingest.py "${args[@]}"
+echo "[$(date '+%F %T')] mode=$MODE dry_run=$DRY_RUN reader=${WECHAT_READER_APP:-python} groups=${WECHAT_ACTIVITY_GROUPS}"
+# 不能用 exec：exec 会把 shell 换成 python，EXIT trap 不再执行 → 锁目录永远残留
+.venv/bin/python scripts/wechat_activity_ingest.py "${args[@]}"

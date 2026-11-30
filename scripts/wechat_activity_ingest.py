@@ -22,7 +22,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -155,25 +155,11 @@ def _iso_bound(value: str, timezone_name: str, *, end: bool = False) -> str:
     return parsed.isoformat(timespec="seconds")
 
 
-def read_messages_via_app(
-    args: argparse.Namespace,
-    group: str,
-    *,
-    since: str | None = None,
-    until: str | None = None,
-    latest: int | None = None,
-) -> dict[str, Any]:
-    """走签名 app：请求只有一个 group + 时间范围/条数，app 侧再做白名单校验。"""
+#: app 侧单次窗口上限（26 小时），这里留一小时余量切段
+APP_MAX_WINDOW_SECONDS = 25 * 3600
 
-    executable = _app_executable(args.reader_app)
-    request: dict[str, Any] = {"group": group}
-    if latest is not None:
-        request["latest"] = int(latest)
-    if since:
-        request["since"] = _iso_bound(since, args.timezone)
-    if until:
-        request["until"] = _iso_bound(until, args.timezone, end=True)
 
+def _call_reader_app(executable: Path, request: dict[str, Any]) -> dict[str, Any]:
     completed = subprocess.run(
         [str(executable)],
         input=json.dumps(request, ensure_ascii=False),
@@ -188,7 +174,67 @@ def read_messages_via_app(
     if not payload.get("ok"):
         detail = payload.get("error") or (completed.stderr or "").strip() or "reader app failed"
         raise RuntimeError(str(detail)[:300])
-    data = payload.get("data") or {}
+    return payload.get("data") or {}
+
+
+def read_messages_via_app(
+    args: argparse.Namespace,
+    group: str,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    latest: int | None = None,
+) -> dict[str, Any]:
+    """走签名 app：请求只有一个 group + 时间范围/条数，app 侧再做白名单校验。
+
+    app 只接受「条数」或「时间窗（≤26h）」，而增量拉取常常只给 ``since``，
+    所以这里补 ``until=now``，并按 ≤25h 切段多次取，避免水位隔了好几天时被拒。
+    """
+
+    from zoneinfo import ZoneInfo
+
+    executable = _app_executable(args.reader_app)
+    zone = ZoneInfo(args.timezone)
+    request: dict[str, Any] = {"group": group}
+    if latest is not None:
+        request["latest"] = int(latest)
+
+    if since and not until and latest is None:
+        start = datetime.fromisoformat(_iso_bound(since, args.timezone))
+        end = datetime.now(zone)
+        chunks: list[dict[str, Any]] = []
+        cursor = start
+        while cursor < end:
+            chunk_end = min(cursor + timedelta(seconds=APP_MAX_WINDOW_SECONDS), end)
+            chunks.append(
+                _call_reader_app(
+                    executable,
+                    {
+                        "group": group,
+                        "since": cursor.isoformat(timespec="seconds"),
+                        "until": chunk_end.isoformat(timespec="seconds"),
+                    },
+                )
+            )
+            cursor = chunk_end + timedelta(seconds=1)
+        seen: dict[tuple[int, int], dict[str, Any]] = {}
+        for chunk in chunks:
+            for message in chunk.get("messages") or []:
+                key = (int(message.get("timestamp") or 0), int(message.get("sort_seq") or 0))
+                seen.setdefault(key, message)
+        messages = [seen[key] for key in sorted(seen)]
+        return {
+            "group": (chunks[0].get("group") if chunks else {"display_name": group}) or {},
+            "messages": messages,
+            "count": len(messages),
+        }
+
+    if since:
+        request["since"] = _iso_bound(since, args.timezone)
+    if until:
+        request["until"] = _iso_bound(until, args.timezone, end=True)
+
+    data = _call_reader_app(executable, request)
     messages = data.get("messages") or []
     return {"group": data.get("group") or {"display_name": group}, "messages": messages, "count": len(messages)}
 
@@ -898,6 +944,25 @@ async def _remote_session(args: argparse.Namespace, rows: list[dict[str, Any]]) 
                 require_id=False,
             )
             rows = [row for row in rows if not row.pop("_blocked", False) and not row.pop("_skip", False)]
+            if not rows:
+                # 目录对齐后一条都不剩（卡名/发卡行解析不出来）：不要把空 rows 发给
+                # activity_ingest（它要求非空，会变成工具内部异常把整轮跑挂）
+                return {
+                    "planned": planned,
+                    "created": {"issuers": [], "products": [], "errors": []},
+                    "ingest": {
+                        "ok": True,
+                        "dry_run": not args.commit,
+                        "imported": 0,
+                        "duplicates": [],
+                        "near_duplicates": [],
+                        "rejected": [],
+                        "assigned_ids": [],
+                        "unknown_issuers": [],
+                        "unknown_product_ids": [],
+                        "skipped": "no_rows_after_plan",
+                    },
+                }
 
             created: dict[str, Any] = {"issuers": [], "products": [], "errors": []}
             if args.commit:

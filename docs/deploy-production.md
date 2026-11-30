@@ -54,6 +54,15 @@ scripts/deploy_prod.sh --host root@<server> --dry-run      # 只看会同步什�
 
 ## 3. 本机 Mac 的扫群 agent
 
+**读微信走专属 app**（TCC 只授权一次，见第 3.5 节）：
+
+```bash
+# 构建/更新 app（只在「账号变了」或「app 代码变了」时需要）
+.venv/bin/python deploy/reader-app/build_reader_app.py
+# 只同步群白名单（加群/删群用这个，不重建、不用重新授权）
+.venv/bin/python deploy/reader-app/build_reader_app.py --sync-only
+```
+
 ```bash
 cp config/wechat_activity_agent.env.example config/wechat_activity_agent.env
 chmod 600 config/wechat_activity_agent.env
@@ -72,6 +81,34 @@ scripts/run_wechat_activity_agent.sh --dry-run
 
 > 为什么是 LaunchAgent 不是 cron：cron 起的进程不在用户的 GUI 会话里，
 > 读不到登录钥匙串、也打不开微信容器。
+
+## 3.5 专属微信读取 app（`BonusRadarWeChatReader.app`）
+
+目的：macOS 的 TCC 认进程身份，Homebrew python 没有稳定签名，会反复弹
+「python3.14 想访问其他 App 的数据」。把读库动作收进一个固定 bundle id 的 app，
+**只给这个 app 授权一次**。
+
+| 固化在签名里（改了就重建+重新授权） | 外部配置（随时改，不用重建） |
+|---|---|
+| 微信账号 wxid、容器目录名 | 群白名单：`~/Library/Application Support/BonusRadar/reader-policy.json` |
+| 能力边界：只读消息、三种取数方式、跨度 ≤26h、条数 ≤1500 | —— |
+| 只接受 stdin JSON，argv 仅 `--check` | —— |
+
+```bash
+# 授权（一次）
+# 系统设置 → 隐私与安全性 → 完全磁盘访问权限 → + → BonusRadarWeChatReader.app
+
+# 验证
+~/Applications/BonusRadarWeChatReader.app/Contents/MacOS/BonusRadarWeChatReader --check
+
+# 加群：改 config/wechat_activity_agent.env 的 WECHAT_ACTIVITY_GROUPS，
+#       wrapper 每轮会自动 --sync-only 同步；手动同步：
+.venv/bin/python deploy/reader-app/build_reader_app.py --sync-only
+```
+
+> 注意：白名单是配置文件，所以**任何能写这个文件的人都能扩大 app 的可读范围**
+> （仍然只限群消息、有跨度/条数上限，也读不到单聊）。文件权限 0600。
+> 换微信账号或换机器才需要重建 app，重建后要重新授权一次。
 
 ## 4. 推送是怎么触发的
 
