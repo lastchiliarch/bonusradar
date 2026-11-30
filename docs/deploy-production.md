@@ -100,7 +100,7 @@ scripts/run_wechat_activity_agent.sh --dry-run
 授权失效 → 又弹窗。所以本仓库把解释器固定在**不会变**的路径：
 
 ```
-~/Library/Application Support/BonusRadar/runtime/Python.framework/Versions/3.14/
+~/Applications/BonusRadarRuntime/Python.framework/Versions/3.14/
     Resources/Python.app/Contents/MacOS/Python      ← .venv/bin/python 指向它
 ```
 
