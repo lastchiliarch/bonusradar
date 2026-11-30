@@ -513,7 +513,8 @@ class CardLevelTokenTest(unittest.TestCase):
                 "countries": ["CN"],
                 "start_time": 1793462400,
                 "end_time": 1796313599,
-                "raw_json": {"source_group": "群一"},
+                # 真实场景里这条来自一条活动推送，正文里有入口
+                "raw_json": {"source_group": "群一", "evidence": "在指定 App 内发消息即可免费领取一年旅行 eSIM"},
             }
         ]
         planned = pipeline.plan_catalog(rows, repo)
@@ -544,3 +545,68 @@ class CardLevelTokenTest(unittest.TestCase):
         ]
         planned = pipeline.plan_catalog(rows, repo)
         self.assertEqual(1, len(planned["skipped"]))
+
+
+class VagueActivityGuardTest(unittest.TestCase):
+    """说不清「哪家银行/平台」或「怎么参与」的活动不入库。"""
+
+    def setUp(self) -> None:
+        from app.card_catalog_seed import seed_card_catalog
+        from app.memory_repository import MemoryRepository
+
+        self.repo = MemoryRepository()
+        seed_card_catalog(self.repo)
+
+    def plan(self, **overrides):
+        from scripts import wechat_activity_ingest as pipeline
+
+        row = {
+            "id": 1,
+            "title": "农行信用卡消费满2万元返30元刷卡金",
+            "banks": ["ABC"],
+            "product_ids": ["ALL"],
+            "networks": ["ALL"],
+            "merchants": ["ALL"],
+            "countries": ["CN"],
+            "threshold_amount": 20000,
+            "discount_amount": 30,
+            "start_time": 1793462400,
+            "end_time": 1796313599,
+            "raw_json": {"source_group": "群一", "evidence": "农行APP报名后消费满2万返30"},
+        }
+        row.update(overrides)
+        return pipeline.plan_catalog([row], self.repo), row
+
+    def test_vague_chat_line_is_skipped(self) -> None:
+        planned, row = self.plan(
+            title="微信支付满1万返30",
+            banks=["ALL"],
+            threshold_amount=10000,
+            discount_amount=30,
+            raw_json={"source_group": "群一", "evidence": "1万微信给30还没舍得刷"},
+        )
+        self.assertEqual(1, len(planned["skipped"]))
+        self.assertEqual("vague:no_how", planned["skipped"][0]["reason"])
+        self.assertTrue(row.get("_skip"))
+
+    def test_activity_without_subject_is_skipped(self) -> None:
+        planned, _ = self.plan(
+            title="消费满1万返50",
+            banks=["ALL"],
+            raw_json={"source_group": "群一", "evidence": "满1万返50，链接见群公告"},
+        )
+        self.assertEqual(1, len(planned["skipped"]))
+        self.assertEqual("vague:no_subject", planned["skipped"][0]["reason"])
+
+    def test_platform_promo_with_how_is_kept(self) -> None:
+        planned, row = self.plan(
+            title="支付宝单笔消费满10000元返50元（邀约）",
+            banks=["ALL"],
+            raw_json={"source_group": "群一", "evidence": "（邀约）支付宝单笔消费满10000元返50元；能领了"},
+        )
+        self.assertEqual([], planned["skipped"])
+        self.assertFalse(row.get("_skip"))
+
+    def test_bank_activity_with_entry_is_kept(self) -> None:
+        planned, _ = self.plan()
+        self.assertEqual([], planned["skipped"])

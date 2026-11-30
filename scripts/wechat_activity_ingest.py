@@ -449,6 +449,9 @@ def build_prompt(group: str, lines: list[tuple[int, str]], catalog: str) -> list
         "你是信用卡活动抽取器。只输出 JSON，不要解释。返回 {\"activities\": [...]}。\n"
         + CONTRACT_HINT
         + "\n活动必须来自给定聊天记录；同一活动多条消息合并为一条，source_message_ids 写全。\n"
+        + "只输出「说得清是谁家的、怎么参与」的活动：标题或 raw_json.description 里必须交代"
+        + "是哪个银行/卡组织/平台/商户，以及入口或条件（APP/小程序/公众号/链接/报名/满减/邀约等）。"
+        + "只有一句战报、说不清主体或参与方式（例如「1万微信给30」）的，直接不要输出。\n"
         + "发卡行/卡产品优先用下面目录里的 code；也可以写中文全名或简称，脚本会先匹配目录，"
         + "匹配不到再自动创建（dry-run 会先预览）。不要编造 code。\n\n"
         + catalog
@@ -712,6 +715,7 @@ def normalize_regions(row: dict[str, Any]) -> list[dict[str, Any]]:
     """就地归一地区字段，返回被改写的记录（写进报告，回查用）。"""
 
     notes: list[dict[str, Any]] = []
+    skipped_vague: list[dict[str, Any]] = []
     for field in REGION_FIELDS:
         raw = row.get(field)
         if not isinstance(raw, (list, tuple)) or not raw:
@@ -745,6 +749,91 @@ def normalize_regions(row: dict[str, Any]) -> list[dict[str, Any]]:
         cleaned = _dedupe(cleaned)
         row[field] = cleaned or ["ALL"]
     return notes
+
+
+#: 标题/证据里能认出来的「平台或商户」。活动至少要说得清是谁家的。
+PLATFORM_TOKENS: tuple[str, ...] = (
+    "支付宝", "微信", "云闪付", "银联", "京东", "淘宝", "天猫", "美团", "饿了么", "拼多多",
+    "抖音", "快手", "携程", "去哪儿", "飞猪", "星巴克", "瑞幸", "肯德基", "麦当劳", "必胜客",
+    "山姆", "中石化", "中石油", "加油", "充电", "话费", "盒马", "永辉", "沃尔玛", "便利蜂",
+    "铁路", "12306", "航空", "东航", "国航", "南航", "猫眼", "淘票票", "网易", "腾讯视频",
+)
+
+#: 能说明「怎么参与」的入口线索（小程序/APP/链接/报名…）。
+#: 注意「满/减/返」只是优惠语义，不能算交代了参与方式。
+HOW_TOKENS: tuple[str, ...] = (
+    "小程序", "公众号", "app", "链接", "扫码", "报名", "入口", "搜索", "活动页", "http", "邀约",
+)
+
+#: raw_json 里能说明参与方式的字段
+HOW_FIELDS: tuple[str, ...] = (
+    "description", "participation_condition", "participation_steps",
+    "source_url", "deep_link", "landing_page_url",
+)
+
+
+def activity_is_vague(row: dict[str, Any]) -> str | None:
+    """判断这条活动是不是「不值得进活动池」。返回原因，None 表示合格。
+
+    两条硬规则（来自运营口径）：
+
+    1. **主体**：得说清是哪家银行 / 卡组织 / 平台（banks、networks、product_ids、
+       merchants 里有具体值，或标题与证据里出现已知平台名）；
+    2. **参与方式**：得说清怎么参加——raw_json 里有描述/参与条件/链接，或正文里出现
+       入口词（小程序/公众号/APP/链接/报名/邀约…），或「具体发卡行 + 有金额门槛/优惠」
+       （银行短信通常没有链接，但「农行满 2 万返 30」本身就是可执行的）。
+
+    这样两类会被挡在池子外面：只有一句口播的（「1万微信给30还没舍得刷」）、以及
+    群友随口聊的（「上个月汇丰餐饮活动忘记刷卡」——没金额、没入口、没周期）。
+    """
+
+    raw_value = row.get("raw_json")
+    if isinstance(raw_value, str):
+        try:
+            raw_value = json.loads(raw_value)
+        except json.JSONDecodeError:
+            raw_value = {}
+    raw = raw_value if isinstance(raw_value, dict) else {}
+    text = " ".join(
+        [
+            str(row.get("title") or ""),
+            str(raw.get("evidence") or ""),
+            str(raw.get("summary") or ""),
+            str(raw.get("description") or ""),
+        ]
+    ).lower()
+
+    banks = [str(item).strip().upper() for item in _as_token_list(row.get("banks"))]
+    specific_bank = any(token and token != "ALL" for token in banks)
+
+    has_subject = specific_bank
+    if not has_subject:
+        for name in ("networks", "product_ids", "merchants", "card_types"):
+            tokens = [str(item).strip().upper() for item in _as_token_list(row.get(name))]
+            if any(token and token != "ALL" for token in tokens):
+                has_subject = True
+                break
+    if not has_subject:
+        has_subject = any(token.lower() in text for token in PLATFORM_TOKENS)
+
+    try:
+        amounts = float(row.get("threshold_amount") or 0) or float(row.get("discount_amount") or 0)
+    except (TypeError, ValueError):
+        amounts = 0
+
+    has_how = any(str(raw.get(field) or "").strip() for field in HOW_FIELDS)
+    if not has_how:
+        has_how = any(token in text for token in HOW_TOKENS)
+    if not has_how and specific_bank:
+        # 银行短信常见形态：没有链接，但「XX银行 满2万返30」已经说清怎么参加
+        if amounts > 0 or any(token in text for token in ("满", "减", "返", "立减", "刷卡金", "倍积分")):
+            has_how = True
+
+    if not has_subject:
+        return "vague:no_subject"
+    if not has_how:
+        return "vague:no_how"
+    return None
 
 
 def _looks_like_code(value: str) -> bool:
@@ -785,6 +874,7 @@ def plan_catalog(
     invalid: list[dict[str, Any]] = []
     ambiguous: list[dict[str, Any]] = []
     notes: list[dict[str, Any]] = []
+    skipped_vague: list[dict[str, Any]] = []
 
     for row in rows:
         notes.extend(normalize_regions(row))
@@ -943,13 +1033,31 @@ def plan_catalog(
                 }
             )
 
+    # 目录对齐之后再判「模糊」：此时 banks/product_ids 已经是解析后的 code
+    for row in rows:
+        if row.get("_blocked") or row.get("_skip"):
+            continue
+        vague = activity_is_vague(row)
+        if vague is None:
+            continue
+        row["_skip"] = True
+        raw = row.get("raw_json") if isinstance(row.get("raw_json"), dict) else {}
+        skipped_vague.append(
+            {
+                "title": row.get("title"),
+                "reason": vague,
+                "source_group": raw.get("source_group"),
+                "evidence": str(raw.get("evidence") or "")[:80],
+            }
+        )
+
     return {
         "plan": plan,
         "errors": errors,
         "invalid": invalid,
         "ambiguous": ambiguous,
         "notes": notes,
-        "skipped": skipped,
+        "skipped": [*skipped_vague, *skipped],
     }
 
 
