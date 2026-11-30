@@ -107,6 +107,22 @@ class OpsTest(unittest.TestCase):
         self.assertEqual(1, len(backups))
         self.assertIn("drop", json.loads(backups[0].read_text(encoding="utf-8")))
 
+    def test_merge_backup_handles_mysql_decimal(self) -> None:
+        """MySQL 的 DECIMAL 是 Decimal，备份 JSON 不能因此炸掉。"""
+
+        from decimal import Decimal
+
+        drop = activity_row(2, threshold_amount=Decimal("30000.00"), discount_amount=Decimal("0.00"))
+        self.repo.upsert_activity_row(drop)
+        code, output = self.run_ops(
+            "merge", "--keep", "1", "--drop", "2", "--commit", "--backup-dir", self.tmp.name
+        )
+        self.assertEqual(0, code, output)
+        backups = list(Path(self.tmp.name).glob("activity-merge-*.json"))
+        self.assertEqual(1, len(backups))
+        payload = json.loads(backups[0].read_text(encoding="utf-8"))
+        self.assertEqual("30000.00", payload["drop"]["threshold_amount"])
+
     def test_merge_refuses_unrelated_rows(self) -> None:
         self.repo.upsert_activity_row(
             activity_row(3, title="建行满1000减50", banks=["CCB"], threshold_amount=1000, discount_amount=50)

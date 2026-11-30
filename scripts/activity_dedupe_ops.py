@@ -338,6 +338,8 @@ def command_merge(args: argparse.Namespace, repository) -> int:
             {"keep": _jsonable(keep), "drop": _jsonable(drop), "merged": _jsonable(merged)},
             ensure_ascii=False,
             indent=2,
+            # MySQL 的 DECIMAL 会以 Decimal 返回，嵌套在 raw_json 里也序列化不了
+            default=str,
         )
         + "\n",
         encoding="utf-8",
