@@ -94,9 +94,20 @@ scripts/run_wechat_activity_agent.sh --dry-run
 | 能力边界：只读消息、三种取数方式、跨度 ≤26h、条数 ≤1500 | —— |
 | 只接受 stdin JSON，argv 仅 `--check` | —— |
 
+**授权一次即可永久生效**：TCC 会把「读微信容器」算在**上级进程**头上（
+`tccd` 日志里 `responsible=python…`、`accessing=local.bonusradar.wechat-reader`），
+而 Homebrew 的 python 路径带版本号（`…/3.14.6/…`），`brew upgrade` 一升级就换二进制、
+授权失效 → 又弹窗。所以本仓库把解释器固定在**不会变**的路径：
+
+```
+~/Library/Application Support/BonusRadar/runtime/Python.framework/Versions/3.14/
+    Resources/Python.app/Contents/MacOS/Python      ← .venv/bin/python 指向它
+```
+
 ```bash
-# 授权（一次）
-# 系统设置 → 隐私与安全性 → 完全磁盘访问权限 → + → BonusRadarWeChatReader.app
+# 授权（只需一次，之后 brew 升级也不会再问）
+# 系统设置 → 隐私与安全性 → 完全磁盘访问权限 → + → 上面这个 Python.app
+#                       → + → BonusRadarWeChatReader.app
 
 # 验证
 ~/Applications/BonusRadarWeChatReader.app/Contents/MacOS/BonusRadarWeChatReader --check
