@@ -262,9 +262,12 @@ def probe_reader_app(app_path: str, group: str) -> None:
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError(
-            f"读微信 app 超过 {APP_PROBE_TIMEOUT_SECONDS}s 无响应，通常是等待「访问其他 App 的数据」授权："
-            "去 系统设置 → 隐私与安全性 → 完全磁盘访问权限 允许 BonusRadarWeChatReader.app，"
-            "并允许 python3.14（它是 app 的上级进程）；或直接手动运行一次 app 批准授权"
+            f"读微信 app 超过 {APP_PROBE_TIMEOUT_SECONDS}s 无响应，通常是等待「访问其他 App 的数据」授权。\n"
+            f"TCC 把这个权限算在**上级进程**头上，从 launchd 跑时主体是 python 自己，需要授权这两项"
+            f"（系统设置 → 隐私与安全性 → 完全磁盘访问权限）：\n"
+            f"  1) {sys.executable}（真实路径见 .venv/bin/python 的符号链接）\n"
+            f"  2) {app_path}\n"
+            f"临时验证也可以直接手动跑一次 app 批准授权。"
         ) from None
     try:
         payload = json.loads(completed.stdout or "{}")
