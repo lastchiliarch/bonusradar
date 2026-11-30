@@ -193,6 +193,8 @@ activity_ingest(rows: list[dict], dry_run: bool = True, strict_catalog: bool = T
    - `source_ref` 已存在 → 更新而不是重复插入；
    - LLM 重试/重复抽取不会产生重复活动；
    - 迁移只需一条 `ALTER TABLE activity ADD source_ref ...` + 唯一索引。
+   - ⚠️ 已修正：`source_ref` 只够做「同渠道同消息」的幂等，跨渠道会漏。
+     实际判重按活动字段做，见 `app/activity_dedupe.py` 与「本地多群抽取」一节。
    没有 `id` 的行由 server 分配（`MAX(id)+1`，单写者足够），`group_id` 默认 `str(id)`。
 
 ### 卡目录补全
@@ -272,8 +274,16 @@ python scripts/wechat_activity_ingest.py \
 - **模型**：`LLM_END_POINT` / `LLM_SECRET_KEY` / `LLM_MODEL`，优先参数，其次环境变量，
   最后读 skill `.env`；只发送群昵称、时间、正文与卡目录，不发送微信 ID/密钥。
 - **多个群**：每个群独立读取、独立分批（`--max-chars`）抽取，结果合并后一次性 dry-run/入库。
-- **去重**：每个活动在 `raw_json.source_ref` 写入 `wechat:<群>:<消息id...>`；
-  重复跑同一时间段会跳过已入库的 source_ref。
+- **去重**：两层，见 `app/activity_dedupe.py`。
+  1. `raw_json.source_ref`（`wechat:<群>:<消息id...>`）只拦「同渠道同消息被重跑」，
+     换群/换措辞/换一批消息 id 都拦不住；
+  2. 真正判重用**活动字段**：发卡行 / 卡产品 / 国家 / 卡组织 / 卡种 / 门槛 /
+     优惠额 / 频次 / 奖励形式 / 场景必须兼容（缺省=通配，两边都写就必须一致），
+     窗口要重叠（被兜底过的窗口不参与判断），再用标题相似度分档：
+     无冲突 ≥0.55、仅场景类冲突 ≥0.85、仅软字段冲突 ≥0.80；金额或发卡行冲突
+     一律不合并，只进 `near_duplicates` 报告交给人看。命中 `identical` /
+     `same_activity` 的行不会写库，报告里带命中 id 与相似度，可回溯。
+  `--dump-rows` 可把对齐后的字段写进报告，排查误合并/漏合并。
 - **默认 dry-run**：输出 `groups / candidates / invalid / duplicates / ingest`，
   `--commit` 才写 `activity`；未知 bank/product 仍走严格校验。
 - **自动建卡**：LLM 可以输出「建行 / 龙卡白 / 建行大山白」这类中文名；脚本先按
@@ -306,7 +316,7 @@ python scripts/wechat_activity_ingest.py \
 | P1 | `app/mcp_server.py`（stdio）+ `activity_search/catalog_options/catalog_search/catalog_create/catalog_update/activity_ingest` + 自动 id + token 配置 + 测试 | ✅ |
 | P2 | HTTP 传输 + Bearer middleware（同一份 server，`--transport http`） | ✅ |
 | P3 | Pi/微信抽取提示词与脚本串联（不放进 MCP） | 下一步 |
-| P4 | 幂等 `source_ref`（可选，重复抽取时再加） | 待定 |
+| P4 | 活动判重（字段 + 标题分档，见 `app/activity_dedupe.py`） | ✅ |
 
 依赖：`requirements.txt` 增加 `mcp==2.3.0`；HTTP 复用现有 uvicorn/starlette。
 
@@ -316,4 +326,5 @@ python scripts/wechat_activity_ingest.py \
 2. token 用配置文件人工维护，暂不做自助创建/数据库表。
 3. 先 stdio；需要远程时 `--transport http` + Bearer token。
 4. 默认 `dry_run=True`；活动引用的 bank/product 不存在时整批拒绝，不静默写入。
-5. `source_ref` 幂等键暂不加，重复抽取问题出现时再迁移。
+5. 判重不看渠道：`source_ref` 只做便宜的前置拦截，是否重复由活动字段决定，
+   拿不准的进 `near_duplicates` 报告，不自动合并。

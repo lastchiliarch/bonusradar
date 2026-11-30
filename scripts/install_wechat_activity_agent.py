@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""安装/卸载 macOS LaunchAgent：定期把微信群活动推到远端 MCP。
+"""安装/卸载 macOS LaunchAgent：定期扫微信群 → 调用远端 MCP 入库。
+
+微信数据库只能在本地读，所以这个任务必须跑在登录用户的 GUI 会话里
+（LaunchAgent，不是 cron：cron 拿不到钥匙串和微信容器）。
 
 用法：
-    python scripts/install_wechat_activity_agent.py --interval 7200
+    python scripts/install_wechat_activity_agent.py --interval 3600
+    python scripts/install_wechat_activity_agent.py --interval 3600 --now
     python scripts/install_wechat_activity_agent.py --uninstall
 """
 
@@ -35,7 +39,8 @@ def uninstall() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--interval", type=int, default=7200, help="运行间隔（秒），默认 2 小时")
+    parser.add_argument("--interval", type=int, default=3600, help="运行间隔（秒），默认 1 小时")
+    parser.add_argument("--now", action="store_true", help="安装后立刻跑一轮")
     parser.add_argument("--uninstall", action="store_true")
     args = parser.parse_args(argv)
     if args.uninstall:
@@ -57,7 +62,9 @@ def main(argv: list[str] | None = None) -> int:
         "Label": LABEL,
         "ProgramArguments": [str(wrapper)],
         "StartInterval": max(300, int(args.interval)),
+        # 开机不抢跑：登录后等一轮扫描，避免和摘要任务同时读微信库
         "RunAtLoad": False,
+        "ProcessType": "Background",
         "StandardOutPath": str(ROOT / "log/wechat-activity-agent.log"),
         "StandardErrorPath": str(ROOT / "log/wechat-activity-agent.err.log"),
         "EnvironmentVariables": {"PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")},
@@ -73,6 +80,9 @@ def main(argv: list[str] | None = None) -> int:
         return code
     print(f"installed {PLIST} (every {payload['StartInterval']}s)")
     print(f"logs: {ROOT / 'log/wechat-activity-agent.log'}")
+    if args.now:
+        code = launchctl("kickstart", "-k", f"gui/{os.getuid()}/{LABEL}")
+        print(f"kickstart -> {code}（看 log/wechat-activity-agent.log）")
     return 0
 
 

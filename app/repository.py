@@ -76,6 +76,16 @@ class ActivityRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    def delete_activity_row(self, activity_id: int) -> bool:
+        """物理删除一条活动（运维合并重复时用）。返回是否删到了行。"""
+        raise NotImplementedError
+
+    @abstractmethod
+    def merge_push_dispatches(self, keep_id: int, drop_id: int) -> int:
+        """把 drop 的推送记录挪到 keep 上（同用户已推过就丢掉重复的）。返回挪动条数。"""
+        raise NotImplementedError
+
+    @abstractmethod
     def list_push_users(self) -> list[dict[str, Any]]:
         """开启推送且账户可用的用户，带省市与推送金额门槛。"""
         raise NotImplementedError

@@ -1,0 +1,16 @@
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+log
+backups
+state
+local.db
+.env
+.env.*
+!.env.production.example
+config/*.json
+!config/mcp_tokens.example.json
+tests
+docs/*.local.md

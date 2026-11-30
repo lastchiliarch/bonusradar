@@ -158,6 +158,17 @@ class MySQLRepository(
             finally:
                 cursor.close()
 
+    def _execute_rowcount(self, sql: str, params: tuple | list = ()) -> int:
+        """执行并返回受影响行数：``_execute`` 返回的是 lastrowid，UPDATE/DELETE 上是 0。"""
+
+        with self._lock:
+            cursor = self._cursor(dictionary=False)
+            try:
+                cursor.execute(sql, tuple(params))
+                return int(cursor.rowcount or 0)
+            finally:
+                cursor.close()
+
     def _commit(self) -> None:
         with self._lock:
             self.connection.commit()
@@ -295,6 +306,29 @@ class MySQLRepository(
 
     def load_activity_rows(self) -> list[dict[str, Any]]:
         return self._fetch_all("SELECT * FROM activity ORDER BY id")
+
+    def delete_activity_row(self, activity_id: int) -> bool:
+        deleted = self._execute_rowcount("DELETE FROM activity WHERE id = %s", (int(activity_id),))
+        self._commit()
+        return deleted > 0
+
+    def merge_push_dispatches(self, keep_id: int, drop_id: int) -> int:
+        """先把 drop 的推送记录复制到 keep（同用户已推过就跳过），再删掉 drop 的。"""
+
+        moved = self._execute_rowcount(
+            """
+            INSERT IGNORE INTO activity_index_push_dispatches
+                (activity_id, user_id, email_log_id, sent_at)
+            SELECT %s, user_id, email_log_id, sent_at
+            FROM activity_index_push_dispatches WHERE activity_id = %s
+            """,
+            (int(keep_id), int(drop_id)),
+        )
+        self._execute(
+            "DELETE FROM activity_index_push_dispatches WHERE activity_id = %s", (int(drop_id),)
+        )
+        self._commit()
+        return int(moved or 0)
 
     def list_push_users(self) -> list[dict[str, Any]]:
         return self._fetch_all(
@@ -1028,7 +1062,11 @@ def create_mysql_repository_from_env() -> MySQLRepository:
             user=_required_env("MYSQL_USER"),
             password=_required_env("MYSQL_PASSWORD"),
             charset=os.getenv("MYSQL_CHARSET", "utf8mb4"),
-            autocommit=False,
+            # 必须 autocommit：这是长驻进程共用的一条连接，写路径各自 _commit()，
+            # 但纯读请求不会 commit，InnoDB 的 REPEATABLE READ 会把快照一直冻在
+            # 「第一次 SELECT 那一刻」，别的进程（导入脚本、运维改库）写进来的数据
+            # 在网页上永远看不到，看起来就像「查询没问题但数据是旧的」。
+            autocommit=True,
         )
     except Exception as error:
         raise RuntimeError(

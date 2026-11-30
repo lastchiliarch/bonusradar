@@ -1,0 +1,103 @@
+# 生产编排：MySQL + web + MCP(HTTP) + 推送常驻
+#
+#   1. cp .env.production.example .env.production 并填好（0600）
+#   2. docker compose -f docker-compose.prod.yml up -d --build
+#   3. docker compose -f docker-compose.prod.yml exec web python -m app.main seed-catalog
+#
+# 对外只暴露 127.0.0.1：web 8000 / MCP 8765，由 Caddy 或 nginx 反代 + TLS。
+name: bonusradar
+
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+00:00
+    # 密码走 env_file，避免 compose 变量插值必须依赖仓库根目录的 .env
+    env_file: .env.production
+    environment:
+      MYSQL_DATABASE: bonusradar
+      MYSQL_USER: bonusradar_app
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  web:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      MYSQL_HOST: mysql
+      DATABASE_BACKEND: mysql
+      VERIFICATION_CODE_STORE: mysql
+      LOG_DIR: /app/log
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./log:/app/log
+    # 只给 web 加健康检查（pusher/mcp 不监听 8000）
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status==200 else 1)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mcp:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      MYSQL_HOST: mysql
+      DATABASE_BACKEND: mysql
+      LOG_DIR: /app/log
+    command:
+      - python
+      - -m
+      - app.mcp_server
+      - --transport
+      - http
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8765"
+      - --tokens-file
+      - config/mcp_tokens.json
+    # MCP 的 transport security 白名单：部署时把公网域名加进去（可重复）
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - ./config/mcp_tokens.json:/app/config/mcp_tokens.json:ro
+      - ./log:/app/log
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  pusher:
+    build: .
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      MYSQL_HOST: mysql
+      DATABASE_BACKEND: mysql
+      LOG_DIR: /app/log
+    # 每 5 分钟把「已上线但还没推给命中用户」的活动推掉；dispatch 表保证幂等
+    command: ["python", "-m", "app.main", "dispatch-pushes", "--loop", "300"]
+    volumes:
+      - ./log:/app/log
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql-data:

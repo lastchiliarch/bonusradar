@@ -49,6 +49,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     push_parser.add_argument("--activity-id", type=int, default=None)
     push_parser.add_argument("--user-id", default=None)
     push_parser.add_argument("--backend", default=None, choices=["mysql", "memory"])
+    push_parser.add_argument(
+        "--loop",
+        type=int,
+        default=0,
+        metavar="SECONDS",
+        help="常驻模式：每 N 秒扫一次未推送的新活动（生产用，幂等）",
+    )
 
     parser.set_defaults(command="serve", host="127.0.0.1", port=8000, backend=None)
     return parser.parse_args(argv)
@@ -105,10 +112,32 @@ def main() -> None:
 
     if args.command == "dispatch-pushes":
         services = build_services(repository)
-        result = services["user_card_service"].dispatch_index_push_notifications(
-            activity_id=args.activity_id, user_id=args.user_id
-        )
-        print(f"dispatched={result.dispatched} skipped={result.skipped} failed={result.failed}")
+
+        def dispatch_once() -> None:
+            result = services["user_card_service"].dispatch_index_push_notifications(
+                activity_id=args.activity_id, user_id=args.user_id
+            )
+            print(
+                f"dispatched={result.dispatched} skipped={result.skipped} failed={result.failed}",
+                flush=True,
+            )
+
+        if not args.loop or args.loop <= 0:
+            dispatch_once()
+            return
+
+        # 常驻模式：扫群入库是异步的（本地 Mac 推送 → 远端 MCP），这里按固定节奏
+        # 把「已上线但还没推给命中用户」的活动推掉。dispatch 表本身幂等。
+        import time
+
+        interval = max(30, int(args.loop))
+        print(f"push dispatcher loop started, interval={interval}s", flush=True)
+        try:
+            while True:
+                dispatch_once()
+                time.sleep(interval)
+        except KeyboardInterrupt:
+            print("push dispatcher stopped", flush=True)
         return
 
     if isinstance(repository, MemoryRepository) and not repository.list_card_products(

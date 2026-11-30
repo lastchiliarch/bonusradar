@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import argparse
+import calendar
 import hashlib
 import json
 import os
@@ -28,6 +29,11 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app.activity_dedupe import (  # noqa: E402
+    ActivityDedupeIndex,
+    day_window,
+    window_inferred,
+)
 from app.activity_row import validate_activity_row  # noqa: E402
 from app.catalog_resolver import (  # noqa: E402
     auto_issuer_code,
@@ -44,6 +50,7 @@ from app.models import CardProductListQuery, Issuer  # noqa: E402
 from app.mcp_server import ingest_activity_rows  # noqa: E402
 from app.mysql_repository import create_mysql_repository_from_env  # noqa: E402
 from app.memory_repository import MemoryRepository  # noqa: E402
+from app.regions import RegionCodeError, is_region_code, normalize_region  # noqa: E402
 from app.service import ActivityService, CardCatalogService  # noqa: E402
 
 DEFAULT_READER = Path.home() / ".agents/skills/wechat-summary/scripts/wechat_reader.py"
@@ -84,6 +91,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--state-file", default=os.getenv("WECHAT_ACTIVITY_STATE", "state/wechat_activity_watermark.json"))
     parser.add_argument("--no-watermark", action="store_true", help="不使用水位，每次按 since/latest 拉取")
     parser.add_argument("--context-messages", type=int, default=10, help="回扫多少条历史消息作为上下文")
+    parser.add_argument(
+        "--dump-rows",
+        action="store_true",
+        help="把对齐后的活动行（判重用的字段）写进报告，排查误合并/漏合并时用",
+    )
     parser.add_argument("--remote-url", default=os.getenv("ACTIVITY_MCP_URL"))
     parser.add_argument("--remote-token", default=os.getenv("ACTIVITY_MCP_TOKEN"))
     return parser.parse_args(argv)
@@ -340,12 +352,89 @@ def to_unix(value: Any, timezone_name: str) -> int | None:
     return int(parsed.timestamp())
 
 
+def message_time_index(messages: list[dict[str, Any]]) -> dict[str, int]:
+    """消息 id -> 时间戳，供活动时间兜底用。
+
+    模型回传的 ``source_message_ids`` 可能是 ``server_id``、``sort_seq`` 或行号，
+    三种都登记一份，兜底时命中哪个用哪个。
+    """
+
+    index: dict[str, int] = {}
+    for position, message in enumerate(messages, start=1):
+        try:
+            timestamp = int(message.get("timestamp") or 0)
+        except (TypeError, ValueError):
+            continue
+        if timestamp <= 0:
+            continue
+        for key in (message.get("server_id"), message.get("sort_seq"), position):
+            if key in (None, ""):
+                continue
+            index.setdefault(str(key), timestamp)
+    return index
+
+
+def _day_start(timestamp: int, timezone_name: str) -> int:
+    from zoneinfo import ZoneInfo
+
+    when = datetime.fromtimestamp(int(timestamp), ZoneInfo(timezone_name))
+    return int(when.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+
+
+def _month_end(timestamp: int, timezone_name: str) -> int:
+    from zoneinfo import ZoneInfo
+
+    when = datetime.fromtimestamp(int(timestamp), ZoneInfo(timezone_name))
+    last_day = calendar.monthrange(when.year, when.month)[1]
+    end = when.replace(day=last_day, hour=23, minute=59, second=59, microsecond=0)
+    return int(end.timestamp())
+
+
+def fill_time_window(
+    row: dict[str, Any],
+    source_ids: list[str],
+    message_times: dict[str, int] | None,
+    timezone_name: str,
+) -> dict[str, str]:
+    """补全缺失的起止时间：采集当天 00:00:00 → 当月底 23:59:59。
+
+    群里的线报大多是「满30减10」这种没写周期的长期活动，模型不会编日期，
+    而 ``activity_row`` 契约要求起止必填。兜底口径：
+
+    * 缺 ``start_time``：取该活动来源消息里最早那天（没有来源就取采集当天）；
+    * 缺 ``end_time``：取 ``start_time`` 所在月的最后一天 23:59:59；
+    * 模型给了时间就不动，只在 ``raw_json.time_inferred`` 里记一笔来源。
+    """
+
+    inferred: dict[str, str] = {}
+    start = row.get("start_time")
+    end = row.get("end_time")
+    if start is None:
+        stamps = [message_times[item] for item in source_ids if message_times and item in message_times]
+        if stamps:
+            start = _day_start(min(stamps), timezone_name)
+            inferred["start_time"] = "message_day"
+        else:
+            start = _day_start(int(datetime.now(timezone.utc).timestamp()), timezone_name)
+            inferred["start_time"] = "collect_day"
+    if end is None:
+        end = _month_end(int(start), timezone_name)
+        inferred["end_time"] = "month_end"
+    if int(end) <= int(start):
+        end = _month_end(int(start), timezone_name)
+        inferred["end_time"] = "month_end"
+    row["start_time"] = int(start)
+    row["end_time"] = int(end)
+    return inferred
+
+
 def normalize_candidate(
     candidate: dict[str, Any],
     *,
     group: str,
     timezone_name: str,
     model: str,
+    message_times: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     # id / group_id 由脚本分配，不能信任模型（否则可能覆盖已有活动）
     row = {
@@ -376,14 +465,96 @@ def normalize_candidate(
             "extracted_by": model,
         }
     )
-    row["raw_json"] = raw_json
     row["start_time"] = to_unix(candidate.get("start_time"), timezone_name)
     row["end_time"] = to_unix(candidate.get("end_time"), timezone_name)
+    inferred = fill_time_window(row, source_ids, message_times, timezone_name)
+    if inferred:
+        raw_json["time_inferred"] = inferred
+    row["raw_json"] = raw_json
     return row
 
 
 def _dedupe(values: list[str]) -> list[str]:
     return list(dict.fromkeys(value for value in values if value))
+
+
+REGION_FIELDS = ("regions", "issue_regions", "merchant_regions")
+
+
+def _normalize_region_token(token: str) -> tuple[str | None, str]:
+    """把地区码/中文名归一成 GB/T 2260 码。返回 ``(code, how)``，未知码为 ``None``。
+
+    模型常见的三种写法：
+    * 合法码／中文名（``31`` / ``3101`` / ``上海``）——直接归一；
+    * 6 位国标码（``310000`` / ``310100``）——取前 4 位市或前 2 位省；
+    * 4 位但市级不合法（``3100`` 这种拍脑袋码）——降级到省，不让整行作废。
+    """
+
+    text = str(token).strip()
+    if not text:
+        return None, ""
+    if text.upper() == "ALL":
+        return "ALL", ""
+    if is_region_code(text):
+        return text, ""
+    try:
+        resolved = normalize_region(text)
+    except RegionCodeError:
+        resolved = None
+    if resolved:
+        return resolved, "name"
+    if text.isdigit():
+        if len(text) == 6:
+            if is_region_code(text[:4]):
+                return text[:4], "gb6_city"
+            if is_region_code(text[:2]):
+                return text[:2], "gb6_province"
+        if len(text) == 4 and is_region_code(text[:2]):
+            return text[:2], "prefix_province"
+        if len(text) == 1:
+            padded = text.zfill(2)
+            if is_region_code(padded):
+                return padded, "pad_province"
+    return None, ""
+
+
+def normalize_regions(row: dict[str, Any]) -> list[dict[str, Any]]:
+    """就地归一地区字段，返回被改写的记录（写进报告，回查用）。"""
+
+    notes: list[dict[str, Any]] = []
+    for field in REGION_FIELDS:
+        raw = row.get(field)
+        if not isinstance(raw, (list, tuple)) or not raw:
+            continue
+        cleaned: list[str] = []
+        for token in raw:
+            code, how = _normalize_region_token(str(token))
+            if code is None:
+                raw_json = row.get("raw_json") if isinstance(row.get("raw_json"), dict) else {}
+                notes.append(
+                    {
+                        "title": row.get("title"),
+                        "field": field,
+                        "value": str(token),
+                        "action": "dropped",
+                        "source_message_ids": (raw_json or {}).get("source_message_ids") or [],
+                    }
+                )
+                continue
+            if code != str(token).strip():
+                notes.append(
+                    {
+                        "title": row.get("title"),
+                        "field": field,
+                        "value": str(token),
+                        "normalized": code,
+                        "how": how,
+                    }
+                )
+            cleaned.append(code)
+        cleaned = _dedupe(cleaned)
+        row[field] = cleaned or ["ALL"]
+    return notes
 
 
 def _looks_like_code(value: str) -> bool:
@@ -404,7 +575,7 @@ def plan_catalog(
     """把 banks/product_ids 里的中文名对齐到目录；缺失的生成创建计划。
 
     本地模式传 repository；远程模式直接传 catalog_list 拿到的 issuers/products。
-    返回 {plan, errors, invalid, ambiguous}；会就地改写 rows。
+    返回 {plan, errors, invalid, ambiguous, notes}；会就地改写 rows。
     """
 
     if issuers is None or products is None:
@@ -423,8 +594,10 @@ def plan_catalog(
     errors: list[dict[str, Any]] = []
     invalid: list[dict[str, Any]] = []
     ambiguous: list[dict[str, Any]] = []
+    notes: list[dict[str, Any]] = []
 
     for row in rows:
+        notes.extend(normalize_regions(row))
         row_errors = validate_activity_row(row, require_id=require_id)
         if row_errors:
             invalid.append({"title": row.get("title"), "errors": row_errors})
@@ -531,7 +704,7 @@ def plan_catalog(
 
         row["product_ids"] = _dedupe(resolved_products) or ["ALL"]
 
-    return {"plan": plan, "errors": errors, "invalid": invalid, "ambiguous": ambiguous}
+    return {"plan": plan, "errors": errors, "invalid": invalid, "ambiguous": ambiguous, "notes": notes}
 
 
 def existing_source_refs(repository: Any) -> set[str]:
@@ -681,7 +854,14 @@ def main(argv: list[str] | None = None) -> int:
         catalog = catalog_context(catalog_service)
         known_refs = existing_source_refs(repository)
 
-    report: dict[str, Any] = {"dry_run": not args.commit, "groups": [], "candidates": [], "duplicates": [], "errors": []}
+    report: dict[str, Any] = {
+        "dry_run": not args.commit,
+        "groups": [],
+        "candidates": [],
+        "duplicates": [],
+        "near_duplicates": [],
+        "errors": [],
+    }
     all_rows: list[dict[str, Any]] = []
     use_watermark = not args.no_watermark and not args.since and not args.until
     state = load_watermark(args.state_file) if use_watermark else {"groups": {}}
@@ -727,6 +907,7 @@ def main(argv: list[str] | None = None) -> int:
     for work in group_work:
         group = work["group"]
         group_report = work["report"]
+        group_times = message_time_index(work["messages"])
         for chunk in chunk_lines(message_lines(work["messages"]), args.max_chars):
             if not chunk:
                 continue
@@ -743,10 +924,16 @@ def main(argv: list[str] | None = None) -> int:
                     group=group,
                     timezone_name=args.timezone,
                     model=args.llm_model or "unknown",
+                    message_times=group_times,
                 )
+                if row["raw_json"].get("time_inferred"):
+                    group_report["time_inferred"] = group_report.get("time_inferred", 0) + 1
                 source_ref = row["raw_json"]["source_ref"]
                 if source_ref in known_refs:
-                    report["duplicates"].append({"source_ref": source_ref, "title": row.get("title")})
+                    # 同渠道同消息重跑：只是便宜的前置拦截，真正的活动判重在下游
+                    report["duplicates"].append(
+                        {"source_ref": source_ref, "title": row.get("title"), "reason": "source_ref"}
+                    )
                     continue
                 known_refs.add(source_ref)
                 all_rows.append(row)
@@ -769,9 +956,12 @@ def main(argv: list[str] | None = None) -> int:
             report["catalog_plan"] = planned["plan"]
             report["invalid"] = planned["invalid"]
             report["ambiguous"] = planned["ambiguous"]
+            report["region_notes"] = planned.get("notes", [])
             report["errors"].extend(planned["errors"])
             report["catalog_created"] = remote_result["created"]
             report["ingest"] = remote_result["ingest"]
+            report["duplicates"].extend(remote_result["ingest"].get("duplicates") or [])
+            report["near_duplicates"].extend(remote_result["ingest"].get("near_duplicates") or [])
             if planned["ambiguous"]:
                 log_path = Path(args.ambiguous_log) if args.ambiguous_log else ROOT / "log/ambiguous-catalog.jsonl"
                 log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -795,6 +985,7 @@ def main(argv: list[str] | None = None) -> int:
         report["catalog_plan"] = planned["plan"]
         report["invalid"] = planned["invalid"]
         report["ambiguous"] = planned["ambiguous"]
+        report["region_notes"] = planned.get("notes", [])
         report["errors"].extend(planned["errors"])
         if planned["ambiguous"]:
             log_path = Path(args.ambiguous_log) if args.ambiguous_log else ROOT / "log/ambiguous-catalog.jsonl"
@@ -804,6 +995,41 @@ def main(argv: list[str] | None = None) -> int:
                     handle.write(json.dumps(item, ensure_ascii=False) + "\n")
             report["ambiguous_log"] = str(log_path)
         all_rows = [row for row in all_rows if not row.pop("_blocked", False)]
+
+        if args.dump_rows:
+            report["rows"] = [
+                {
+                    "id": row.get("id"),
+                    "title": row.get("title"),
+                    "banks": row.get("banks"),
+                    "product_ids": row.get("product_ids"),
+                    "countries": row.get("countries"),
+                    "threshold_amount": row.get("threshold_amount"),
+                    "discount_amount": row.get("discount_amount"),
+                    "frequency": row.get("frequency"),
+                    "reward_form": row.get("reward_form"),
+                    "scenario": row.get("scenario"),
+                    "window": day_window(row),
+                    "time_inferred": window_inferred(row),
+                }
+                for row in all_rows
+            ]
+
+        # 渠道无关的活动判重：同一条活动换个群、换句措辞再报一次，不应该多一条记录。
+        # 必须在目录对齐之后做——此时 banks/product_ids 已经是 code，才能和库里旧行比。
+        dedupe_index = ActivityDedupeIndex(repository.load_activity_rows())
+        kept_rows: list[dict[str, Any]] = []
+        for row in all_rows:
+            match = dedupe_index.check(row)
+            if match["duplicate"] is not None:
+                report["duplicates"].append({"title": row.get("title"), **match["duplicate"]})
+                continue
+            report["near_duplicates"].extend(
+                {"title": row.get("title"), **item} for item in match["near_duplicates"]
+            )
+            dedupe_index.add(row)
+            kept_rows.append(row)
+        all_rows = kept_rows
 
         catalog_created: dict[str, list[dict[str, Any]]] = {"issuers": [], "products": [], "errors": []}
         if args.commit and (planned["plan"]["issuers"] or planned["plan"]["products"]):

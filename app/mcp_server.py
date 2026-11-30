@@ -20,6 +20,7 @@ import json
 import os
 from typing import Any, Iterable, Mapping
 
+from .activity_dedupe import ActivityDedupeIndex
 from .activity_query import build_user_cards
 from .activity_row import ActivityRowError, coerce_activity_row
 from .card_catalog_seed import seed_card_catalog
@@ -99,6 +100,10 @@ def ingest_activity_rows(
 
     ``strict_catalog=True`` 时，引用了目录里不存在的 banks / product_ids 会**整批拒绝**，
     避免写入一条永远匹配不到任何人的活动。缺卡应先用 ``catalog_create`` 创建。
+
+    判重两道（见 ``app/activity_dedupe.py``）：
+    * ``source_ref``：同渠道同消息被重跑——只是便宜的前置拦截；
+    * 活动本身指纹/签名：同一条活动被别的渠道上报、或者换了措辞重报。
     """
 
     if not isinstance(rows, list) or not rows:
@@ -136,7 +141,8 @@ def ingest_activity_rows(
         prepared.append(item)
 
     existing_refs = set()
-    for existing in repository.load_activity_rows():
+    existing_rows = repository.load_activity_rows()
+    for existing in existing_rows:
         raw = existing.get("raw_json")
         if isinstance(raw, str):
             try:
@@ -146,16 +152,29 @@ def ingest_activity_rows(
         if isinstance(raw, dict) and raw.get("source_ref"):
             existing_refs.add(str(raw["source_ref"]))
 
+    dedupe = ActivityDedupeIndex(existing_rows)
     unique: list[dict[str, Any]] = []
     duplicates: list[dict[str, Any]] = []
+    near_duplicates: list[dict[str, Any]] = []
     for row in prepared:
         raw = row.get("raw_json") if isinstance(row.get("raw_json"), dict) else {}
         source_ref = str(raw.get("source_ref") or "")
         if source_ref and source_ref in existing_refs:
-            duplicates.append({"id": row.get("id"), "title": row.get("title"), "source_ref": source_ref})
+            duplicates.append(
+                {"id": row.get("id"), "title": row.get("title"), "source_ref": source_ref, "reason": "source_ref"}
+            )
             continue
+        match = dedupe.check(row)
+        if match["duplicate"] is not None:
+            duplicates.append({"id": row.get("id"), "title": row.get("title"), **match["duplicate"]})
+            continue
+        near_duplicates.extend(
+            {"id": row.get("id"), "title": row.get("title"), **item}
+            for item in match["near_duplicates"]
+        )
         if source_ref:
             existing_refs.add(source_ref)
+        dedupe.add(row)
         unique.append(row)
 
     result = activity_service.import_activity_rows(unique, dry_run=dry_run)
@@ -164,6 +183,7 @@ def ingest_activity_rows(
         "dry_run": dry_run,
         "imported": result.imported,
         "duplicates": duplicates,
+        "near_duplicates": near_duplicates,
         "rejected": [
             {
                 "id": item.payload.get("id"),
@@ -741,7 +761,7 @@ def main(argv: list[str] | None = None) -> None:
         "--allowed-host",
         action="append",
         default=[],
-        help="HTTP 部署到非 localhost 时必填，可重复；用于 MCP transport security 白名单",
+        help="HTTP 部署到非 localhost 时必填，可重复；也可用 MCP_ALLOWED_HOSTS 逗号分隔",
     )
     args = parser.parse_args(argv)
 
@@ -757,11 +777,18 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit("MCP HTTP 传输需要 config/mcp_tokens.json 里至少一个启用 token")
     mcp = create_mcp_server(activity_service, catalog_service, repository, transport_mode="http")
 
+    allowed_hosts = list(args.allowed_host)
+    if not allowed_hosts:
+        # 容器/编排里不方便拼 CLI 参数，允许用 MCP_ALLOWED_HOSTS="ops.example.com,10.0.0.5"
+        allowed_hosts = [
+            item.strip() for item in (os.getenv("MCP_ALLOWED_HOSTS") or "").split(",") if item.strip()
+        ]
+
     security = None
-    if args.allowed_host:
+    if allowed_hosts:
         from mcp.server.transport_security import TransportSecuritySettings
 
-        security = TransportSecuritySettings(allowed_hosts=args.allowed_host)
+        security = TransportSecuritySettings(allowed_hosts=allowed_hosts)
     app = mcp.streamable_http_app(transport_security=security)
     app.add_middleware(BearerAuthMiddleware, config=config)
 

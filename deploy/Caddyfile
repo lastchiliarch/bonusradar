@@ -1,0 +1,18 @@
+# Caddy 反代 + 自动 HTTPS（Let's Encrypt）
+# 用法：把域名换成你自己的，然后 `caddy reload --config /etc/caddy/Caddyfile`
+#
+# 站点：mail.bonusradars.com（网页）
+# MCP ：ops.bonusradars.com（本地 Mac 的扫群 agent 调这里）
+
+mail.bonusradars.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8000
+}
+
+ops.bonusradars.com {
+	# MCP streamable-http 的路径就是 /mcp
+	handle /mcp* {
+		reverse_proxy 127.0.0.1:8765
+	}
+	respond / "bonusradar mcp endpoint" 200
+}

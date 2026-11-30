@@ -47,6 +47,19 @@ from .service import (
     WebhookVerificationError,
 )
 
+def cookie_secure() -> bool:
+    """会话 cookie 是否带 Secure。
+
+    生产走 HTTPS 必须开；本地 http 调试必须关，所以默认按 ``APP_BASE_URL`` 的协议推断，
+    也可以用 ``SESSION_COOKIE_SECURE=1/0`` 显式覆盖。
+    """
+
+    explicit = (os.getenv("SESSION_COOKIE_SECURE") or "").strip().lower()
+    if explicit:
+        return explicit in {"1", "true", "yes", "on"}
+    return (os.getenv("APP_BASE_URL") or "").strip().lower().startswith("https://")
+
+
 PUBLIC_PAGE_MAP = {
     "/": "home.html",
     "/register": "register.html",
@@ -386,7 +399,7 @@ def create_app(
             token,
             httponly=True,
             samesite="lax",
-            secure=False,
+            secure=cookie_secure(),
             max_age=max_age,
             path="/",
         )

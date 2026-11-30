@@ -59,7 +59,11 @@ class McpIngestTest(unittest.TestCase):
         self.assertEqual(1, len(result["assigned_ids"]), "dry-run 也应预览自动分配的 id")
 
     def test_import_assigns_id_and_group(self) -> None:
-        result = self.ingest([activity_row(), activity_row(title="第二条")], dry_run=False)
+        # 两条必须是**不同活动**：字段一致会被活动判重合并成一条
+        result = self.ingest(
+            [activity_row(), activity_row(title="第二条", threshold_amount=2000, discount_amount=100)],
+            dry_run=False,
+        )
         self.assertTrue(result["ok"])
         self.assertEqual(2, result["imported"])
         self.assertEqual(2, self.h.repository.count_activity_rows())

@@ -130,6 +130,22 @@ class MemoryRepository(
     def load_activity_rows(self) -> list[dict[str, Any]]:
         return list(self.activity_rows.values())
 
+    def delete_activity_row(self, activity_id: int) -> bool:
+        return self.activity_rows.pop(int(activity_id), None) is not None
+
+    def merge_push_dispatches(self, keep_id: int, drop_id: int) -> int:
+        keep = int(keep_id)
+        drop = int(drop_id)
+        moved = 0
+        for activity_id, user_id in list(self.index_push_dispatches):
+            if activity_id != drop:
+                continue
+            self.index_push_dispatches.discard((activity_id, user_id))
+            if (keep, user_id) not in self.index_push_dispatches:
+                self.index_push_dispatches.add((keep, user_id))
+                moved += 1
+        return moved
+
     def list_push_users(self) -> list[dict[str, Any]]:
         return [
             {

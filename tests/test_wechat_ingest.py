@@ -57,6 +57,29 @@ FAKE_LLM = json.dumps(
     ensure_ascii=False,
 )
 
+#: 两个群各报一条**不同**的活动，用来验证多群正常链路（同一个类里另有
+#: 「同一条活动被两个群重复上报」的用例）。
+GROUP_LLM = {
+    "群一": json.loads(FAKE_LLM),
+    "群二": json.loads(FAKE_LLM),
+}
+GROUP_LLM["群二"]["activities"][0].update(
+    {"title": "建行满2000减100", "threshold_amount": 2000, "discount_amount": 100, "evidence": "建行满2000减100"}
+)
+
+
+def llm_per_group(group_payloads: dict[str, dict]):
+    """按 prompt 里的「群：X」返回该群的活动，模拟真实的逐群抽取。"""
+
+    def responder(_args, messages):
+        text = messages[-1]["content"]
+        for group, payload in group_payloads.items():
+            if f"群：{group}" in text:
+                return json.dumps(payload, ensure_ascii=False)
+        return json.dumps(next(iter(group_payloads.values())), ensure_ascii=False)
+
+    return responder
+
 
 class WechatActivityPipelineTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -71,11 +94,15 @@ class WechatActivityPipelineTest(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    def run_pipeline(self, *extra: str, llm: str = FAKE_LLM) -> tuple[int, dict]:
+    def run_pipeline(self, *extra: str, llm=None, messages=None) -> tuple[int, dict]:
+        responder = llm if llm is not None else llm_per_group(GROUP_LLM)
+        if not callable(responder):
+            fixed = responder
+            responder = lambda _args, _messages: fixed  # noqa: E731
         buffer = io.StringIO()
         with mock.patch.object(pipeline, "MemoryRepository", return_value=self.repo), \
-             mock.patch.object(pipeline, "read_group_messages", side_effect=lambda args, group: fake_reader(group)), \
-             mock.patch.object(pipeline, "call_llm", return_value=llm), \
+             mock.patch.object(pipeline, "read_group_messages", side_effect=lambda args, group: fake_reader(group, messages)), \
+             mock.patch.object(pipeline, "call_llm", side_effect=responder), \
              contextlib.redirect_stdout(buffer):
             code = pipeline.main(
                 [
@@ -102,7 +129,22 @@ class WechatActivityPipelineTest(unittest.TestCase):
         self.assertEqual(2, report["ingest"]["imported"])
         self.assertEqual(0, report["ingest"]["rejected"].__len__())
         self.assertEqual(0, self.repo.count_activity_rows())
-        self.assertEqual(2, report["ingest"]["imported"])
+
+    def test_same_activity_from_two_groups_imports_once(self) -> None:
+        """两个群报同一条活动（标题措辞不同）→ 只入库一条，另一个记为 same_activity。"""
+
+        payload = json.loads(FAKE_LLM)
+        payload["activities"][0].update({"title": "农业银行满1000减50", "banks": ["农行"]})
+        other = json.loads(FAKE_LLM)
+        other["activities"][0].update({"title": "农行满1000减50", "banks": ["ABC"]})
+
+        code, report = self.run_pipeline("--commit", llm=llm_per_group({"群一": payload, "群二": other}))
+        self.assertEqual(0, code, report)
+        self.assertEqual(2, len(report["candidates"]))
+        self.assertEqual(1, report["ingest"]["imported"])
+        self.assertEqual(1, len(report["duplicates"]))
+        self.assertEqual("same_activity", report["duplicates"][0]["reason"])
+        self.assertEqual(1, self.repo.count_activity_rows())
 
     def test_commit_writes_and_dedupes(self) -> None:
         code, report = self.run_pipeline("--commit")
@@ -115,6 +157,96 @@ class WechatActivityPipelineTest(unittest.TestCase):
         self.assertEqual(2, len(second["duplicates"]))
         self.assertEqual(0, second["ingest"]["imported"])
         self.assertEqual(2, self.repo.count_activity_rows())
+
+    def test_missing_times_fall_back_to_message_day_and_month_end(self) -> None:
+        """模型没给时间时：采集当天 00:00:00 → 当月底 23:59:59，并标记来源。"""
+
+        messages = [
+            {
+                "sort_seq": 1,
+                "server_id": "m1",
+                "timestamp": pipeline.to_unix("2026-11-19T14:00:00+08:00", "Asia/Shanghai"),
+                "time": "2026-11-19T14:00:00+08:00",
+                "sender_name": "卡友A",
+                "text": "中行满30减10，被扫就减",
+            }
+        ]
+        llm = json.dumps(
+            {
+                "activities": [
+                    {
+                        "title": "中行满30减10",
+                        "banks": ["中行"],
+                        "countries": ["CN"],
+                        "source_message_ids": ["m1"],
+                        "evidence": "中行满30减10，被扫就减",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        code, report = self.run_pipeline("--commit", llm=llm, messages=messages)
+        self.assertEqual(0, code, report)
+        self.assertEqual([], report["ingest"]["rejected"])
+        self.assertEqual(1, report["ingest"]["imported"])
+        self.assertEqual(1, report["groups"][0]["time_inferred"])
+        self.assertEqual(1, len(report["duplicates"]))
+
+        rows = self.repo.load_activity_rows()
+        self.assertEqual(1, len(rows))
+        for row in rows:
+            self.assertEqual(
+                pipeline.to_unix("2026-11-19T00:00:00+08:00", "Asia/Shanghai"), int(row["start_time"])
+            )
+            self.assertEqual(
+                pipeline.to_unix("2026-11-30T23:59:59+08:00", "Asia/Shanghai"), int(row["end_time"])
+            )
+            raw = row["raw_json"]
+            raw = json.loads(raw) if isinstance(raw, str) else raw
+            self.assertEqual(
+                {"start_time": "message_day", "end_time": "month_end"}, raw["time_inferred"]
+            )
+
+    def test_model_supplied_times_are_kept(self) -> None:
+        code, report = self.run_pipeline("--commit")
+        self.assertEqual(0, code, report)
+        for row in self.repo.load_activity_rows():
+            raw = row["raw_json"]
+            raw = json.loads(raw) if isinstance(raw, str) else raw
+            self.assertNotIn("time_inferred", raw)
+            self.assertEqual(
+                pipeline.to_unix("2026-11-20T00:00:00+08:00", "Asia/Shanghai"), int(row["start_time"])
+            )
+
+    def test_region_codes_are_normalized(self) -> None:
+        llm = json.dumps(
+            {
+                "activities": [
+                    {
+                        "title": "上海农行信用卡月消费3万元返50元E卡",
+                        "banks": ["农行"],
+                        "countries": ["CN"],
+                        "issue_regions": ["3100"],
+                        "merchant_regions": ["310000"],
+                        "start_time": "2026-11-11T00:00:00+08:00",
+                        "end_time": "2026-11-30T23:59:59+08:00",
+                        "source_message_ids": ["m1"],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        code, report = self.run_pipeline("--commit", llm=llm)
+        self.assertEqual(0, code, report)
+        self.assertEqual([], report["invalid"])
+        self.assertEqual(1, report["ingest"]["imported"])
+        normalized = {(note["value"], note["normalized"]) for note in report["region_notes"]}
+        self.assertIn(("3100", "31"), normalized)
+        self.assertIn(("310000", "31"), normalized)
+        for row in self.repo.load_activity_rows():
+            issue = row["issue_regions"]
+            issue = json.loads(issue) if isinstance(issue, str) else issue
+            self.assertEqual(["31"], list(issue))
 
     def test_to_unix_and_message_lines(self) -> None:
         self.assertEqual(
@@ -149,7 +281,7 @@ class WechatActivityPipelineTest(unittest.TestCase):
         code, report = self.run_pipeline(llm=llm)
         self.assertEqual(0, code, report)
         self.assertEqual([], report["catalog_plan"]["products"])
-        self.assertEqual(2, report["ingest"]["imported"])
+        self.assertEqual(1, report["ingest"]["imported"])
         self.assertEqual([], report["ingest"]["unknown_product_ids"])
 
     def test_missing_card_is_auto_created(self) -> None:
