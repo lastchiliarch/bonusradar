@@ -122,6 +122,9 @@ class OpsTest(unittest.TestCase):
         self.assertEqual(1, len(backups))
         payload = json.loads(backups[0].read_text(encoding="utf-8"))
         self.assertEqual("30000.00", payload["drop"]["threshold_amount"])
+        # 合并后的 raw_json 必须能直接 JSON 序列化（写库时就是这么做的）
+        merged = self.repo.get_activity_row(1, only_online=False)
+        json.dumps(merged["raw_json"], ensure_ascii=False)
 
     def test_merge_refuses_unrelated_rows(self) -> None:
         self.repo.upsert_activity_row(

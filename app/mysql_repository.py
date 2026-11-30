@@ -353,7 +353,8 @@ class MySQLRepository(
         for column in ACTIVITY_ROW_COLUMNS:
             value = payload.get(column)
             if column in ACTIVITY_ROW_JSON_COLUMNS:
-                value = json.dumps(value if value is not None else {}, ensure_ascii=False)
+                # default=str：raw_json 里可能混进 Decimal（运维合并时从 DECIMAL 列抄过来的）
+                value = json.dumps(value if value is not None else {}, ensure_ascii=False, default=str)
             elif column in ACTIVITY_ROW_SCALAR_COLUMNS:
                 value = value[0] if isinstance(value, (list, tuple)) and value else (value or "ALL")
             values.append(value)

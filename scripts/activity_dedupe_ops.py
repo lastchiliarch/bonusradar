@@ -192,7 +192,7 @@ def merge_rows(keep: dict[str, Any], drop: dict[str, Any]) -> dict[str, Any]:
     differences: dict[str, dict[str, Any]] = {}
     for name in AMOUNT_FIELDS:
         if _number(keep.get(name)) != _number(drop.get(name)):
-            differences[name] = {"keep": keep.get(name), "drop": drop.get(name)}
+            differences[name] = {"keep": _plain(keep.get(name)), "drop": _plain(drop.get(name))}
 
     # 保留行的时间是兜底出来的（采集当天→月底）而对方是模型给的明确周期时，换成更可信的
     keep_inferred = window_inferred(keep)
@@ -235,6 +235,18 @@ def merge_rows(keep: dict[str, Any], drop: dict[str, Any]) -> dict[str, Any]:
     merged["status"] = keep.get("status")
     merged["created_at"] = keep.get("created_at") or drop.get("created_at")
     return merged
+
+
+def _plain(value: Any) -> Any:
+    """写进 raw_json 的值必须是 JSON 原生类型：MySQL 的 DECIMAL 是 Decimal。"""
+
+    from decimal import Decimal
+
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
 
 
 def _number(value: Any) -> float:
