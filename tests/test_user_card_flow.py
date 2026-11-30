@@ -119,7 +119,7 @@ class UserCardFlowTest(HarnessTestCase):
             json={
                 "product_code": "hsbc_hk_red",
                 "nickname": "换了",
-                "issuer_bank_code": "cmb_cn",
+                "issuer_bank_code": "cmb",
                 "card_network_code": "visa",
             },
         )

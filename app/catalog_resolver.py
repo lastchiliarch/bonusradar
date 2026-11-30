@@ -1,6 +1,6 @@
 """卡目录名称解析：把 LLM 抽出的银行/卡名对齐到已有目录，缺失的生成创建计划。
 
-LLM 经常输出「建行」「龙卡白」这类简称，而不是 `ccb_cn` / `ccb_platinum`。
+LLM 经常输出「建行」「龙卡白」这类简称，而不是 `ccb` / `ccb_platinum`。
 这里做三件事：
 1. 银行简称/全名 -> issuer code（先匹配已有，歧义时报错而不是猜）；
 2. 卡名/简称 -> 已有卡产品（exact -> contains -> 相似度）；
@@ -25,27 +25,27 @@ from .models import (
 
 #: 常见简称 -> issuer code。只放无歧义的；汇丰/中银这类靠国家过滤。
 BANK_ALIASES: dict[str, str] = {
-    "工行": "icbc_cn", "工商": "icbc_cn", "工商银行": "icbc_cn", "icbc": "icbc_cn",
-    "建行": "ccb_cn", "建设": "ccb_cn", "建设银行": "ccb_cn", "ccb": "ccb_cn",
-    "农行": "abc_cn", "农业": "abc_cn", "农业银行": "abc_cn", "abc": "abc_cn",
-    "中行": "boc_cn", "中国银行": "boc_cn", "boc": "boc_cn",
-    "交行": "bocom_cn", "交通": "bocom_cn", "交通银行": "bocom_cn",
-    "招行": "cmb_cn", "招商": "cmb_cn", "招商银行": "cmb_cn",
-    "中信": "citic_cn", "中信银行": "citic_cn",
-    "浦发": "spdb_cn", "浦发银行": "spdb_cn",
-    "民生": "cmbc_cn", "民生银行": "cmbc_cn",
-    "光大": "ceb_cn", "光大银行": "ceb_cn",
-    "兴业": "cib_cn", "兴业银行": "cib_cn",
-    "平安": "pab_cn", "平安银行": "pab_cn",
-    "邮储": "psbc_cn", "邮储银行": "psbc_cn", "邮政储蓄": "psbc_cn",
-    "广发": "cgb_cn", "广发银行": "cgb_cn",
-    "华夏": "hxb_cn", "华夏银行": "hxb_cn",
-    "上海银行": "bosc_cn", "上行": "bosc_cn",
-    "宁波银行": "nbcb_cn", "宁波": "nbcb_cn",
-    "江苏银行": "jsbank_cn", "江苏": "jsbank_cn",
-    "长沙银行": "csbank_cn", "长沙": "csbank_cn",
-    "武汉农商行": "whrcb_cn", "武汉农商": "whrcb_cn", "武汉农村商业银行": "whrcb_cn",
-    "汇丰中国": "hsbc_cn", "汇丰银行（中国）": "hsbc_cn",
+    "工行": "icbc", "工商": "icbc", "工商银行": "icbc", "icbc": "icbc",
+    "建行": "ccb", "建设": "ccb", "建设银行": "ccb", "ccb": "ccb",
+    "农行": "abc", "农业": "abc", "农业银行": "abc", "abc": "abc",
+    "中行": "boc", "中国银行": "boc", "boc": "boc",
+    "交行": "bocom", "交通": "bocom", "交通银行": "bocom",
+    "招行": "cmb", "招商": "cmb", "招商银行": "cmb",
+    "中信": "citic", "中信银行": "citic",
+    "浦发": "spdb", "浦发银行": "spdb",
+    "民生": "cmbc", "民生银行": "cmbc",
+    "光大": "ceb", "光大银行": "ceb",
+    "兴业": "cib", "兴业银行": "cib",
+    "平安": "pab", "平安银行": "pab",
+    "邮储": "psbc", "邮储银行": "psbc", "邮政储蓄": "psbc",
+    "广发": "cgb", "广发银行": "cgb",
+    "华夏": "hxb", "华夏银行": "hxb",
+    "上海银行": "bosc", "上行": "bosc",
+    "宁波银行": "nbcb", "宁波": "nbcb",
+    "江苏银行": "jsbank", "江苏": "jsbank",
+    "长沙银行": "csbank", "长沙": "csbank",
+    "武汉农商行": "whrcb", "武汉农商": "whrcb", "武汉农村商业银行": "whrcb",
+    "汇丰中国": "hsbc", "汇丰银行（中国）": "hsbc",
     "汇丰香港": "hsbc_hk", "香港汇丰": "hsbc_hk", "香港汇丰银行": "hsbc_hk",
     "渣打香港": "scb_hk", "渣打": "scb_hk",
     "中银香港": "boc_hk",
@@ -88,7 +88,7 @@ ENGLISH_BANK_CODES: dict[str, str] = {
 #: 无歧义、可以作为「汇丰」这类词的候选
 _AMBIGUOUS = {"汇丰", "hsbc", "中银"}
 
-#: code 的等价形式：ccb / ccb_cn / ccb_hk 都视为同一家银行的不同地区实体
+#: code 的等价形式：ccb / ccb / ccb_hk 都视为同一家银行的不同地区实体
 _CODE_REGIONS = ("_cn", "_hk", "_us")
 
 _NORMALIZE_RE = re.compile(r"[\s（）()、,，.。·\-—_]+")
@@ -151,7 +151,7 @@ def resolve_bank(
         if issuer.code.upper() == upper:
             return BankResolution(issuer.code)
 
-    # 英文缩写：ccb -> ccb_cn / ccb_hk / ccb
+    # 英文缩写：ccb -> ccb / ccb_hk / ccb
     if re.fullmatch(r"[A-Za-z0-9_]+", raw):
         base = raw.lower()
         for suffix in _CODE_REGIONS:

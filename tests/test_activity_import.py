@@ -22,7 +22,7 @@ def row(doc_id: int = 1, **kw) -> dict:
         "regions": ["ALL"],
         "issue_regions": ["ALL"],
         "merchant_regions": ["ALL"],
-        "banks": ["ccb_cn"],
+        "banks": ["ccb"],
         "networks": ["ALL"],
         "card_types": ["CREDIT"],
         "product_ids": ["ccb_platinum"],

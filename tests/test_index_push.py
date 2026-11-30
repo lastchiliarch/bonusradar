@@ -28,7 +28,7 @@ def activity_row(doc_id: int = 1, **kw) -> dict:
         "regions": ["41"],
         "issue_regions": ["41"],
         "merchant_regions": ["ALL"],
-        "banks": ["ccb_cn"],
+        "banks": ["ccb"],
         "networks": ["ALL"],
         "card_types": ["CREDIT"],
         "product_ids": ["CCB_PLATINUM"],

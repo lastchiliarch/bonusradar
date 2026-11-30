@@ -31,7 +31,7 @@ def activity_row(doc_id: int = 1, **kw) -> dict:
         "regions": ["ALL"],
         "issue_regions": ["ALL"],
         "merchant_regions": ["ALL"],
-        "banks": ["ccb_cn"],
+        "banks": ["ccb"],
         "networks": ["UNIONPAY"],
         "card_types": ["CREDIT"],
         "product_ids": ["ccb_platinum"],
@@ -59,7 +59,7 @@ class PublicActivityReadTest(HarnessTestCase):
         self.assertEqual([], result.rejected)
 
     def test_list_serves_new_table(self) -> None:
-        self.import_rows([activity_row(1), activity_row(2, title="农行满500减20", banks=["abc_cn"])])
+        self.import_rows([activity_row(1), activity_row(2, title="农行满500减20", banks=["abc"])])
         response = self.h.client.get("/api/activities")
         self.assertEqual(200, response.status_code)
         body = response.json()
@@ -67,7 +67,7 @@ class PublicActivityReadTest(HarnessTestCase):
 
         item = next(entry for entry in body["items"] if entry["id"] == 1)
         self.assertEqual("建行满1000减50", item["title"])
-        self.assertEqual("ccb_cn", item["issuer_bank_code"])
+        self.assertEqual("ccb", item["issuer_bank_code"])
         self.assertEqual("建设银行", item["issuer_bank_name"])
         self.assertEqual(["ccb_platinum"], item["card_codes"])
         self.assertEqual(50.0, item["estimated_value_amount"])
@@ -88,7 +88,7 @@ class PublicActivityReadTest(HarnessTestCase):
         by_keyword = self.h.client.get("/api/activities", params={"keyword": "汇丰"}).json()
         self.assertEqual([2], [item["id"] for item in by_keyword["items"]])
 
-        by_bank = self.h.client.get("/api/activities", params={"issuer_bank_code": "ccb_cn"}).json()
+        by_bank = self.h.client.get("/api/activities", params={"issuer_bank_code": "ccb"}).json()
         self.assertEqual([1], [item["id"] for item in by_bank["items"]])
 
         by_network = self.h.client.get("/api/activities", params={"card_network_code": "visa"}).json()

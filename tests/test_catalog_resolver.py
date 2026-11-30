@@ -28,35 +28,35 @@ class CatalogResolverTest(unittest.TestCase):
         ).items
 
     def test_bank_aliases(self) -> None:
-        self.assertEqual("ccb_cn", resolve_bank("建行", self.issuers).code)
-        self.assertEqual("ccb_cn", resolve_bank("建设银行", self.issuers).code)
-        self.assertEqual("icbc_cn", resolve_bank("中国工商银行", self.issuers).code)
-        self.assertEqual("psbc_cn", resolve_bank("邮储", self.issuers).code)
+        self.assertEqual("ccb", resolve_bank("建行", self.issuers).code)
+        self.assertEqual("ccb", resolve_bank("建设银行", self.issuers).code)
+        self.assertEqual("icbc", resolve_bank("中国工商银行", self.issuers).code)
+        self.assertEqual("psbc", resolve_bank("邮储", self.issuers).code)
 
     def test_english_bank_code(self) -> None:
-        self.assertEqual("ccb_cn", resolve_bank("ccb", self.issuers).code)
-        self.assertEqual("ccb_cn", resolve_bank("CCB", self.issuers).code)
+        self.assertEqual("ccb", resolve_bank("ccb", self.issuers).code)
+        self.assertEqual("ccb", resolve_bank("CCB", self.issuers).code)
         self.assertEqual("ccb", auto_issuer_code("建行"))
 
     def test_ambiguous_bank_uses_country(self) -> None:
         hk = resolve_bank("汇丰", self.issuers, countries=["HK"])
         self.assertEqual("hsbc_hk", hk.code)
         cn = resolve_bank("汇丰", self.issuers, countries=["CN"])
-        self.assertEqual("hsbc_cn", cn.code)
+        self.assertEqual("hsbc", cn.code)
         ambiguous = resolve_bank("汇丰", self.issuers)
         self.assertIsNone(ambiguous.code)
-        self.assertEqual(("hsbc_cn", "hsbc_hk"), ambiguous.candidates)
+        self.assertEqual(("hsbc", "hsbc_hk"), ambiguous.candidates)
 
     def test_product_matching(self) -> None:
         self.assertEqual(
             "ccb_platinum",
-            match_product("龙卡白", self.products, issuer_codes=["ccb_cn"]).code,
+            match_product("龙卡白", self.products, issuer_codes=["ccb"]).code,
         )
         self.assertEqual(
             "hsbc_hk_pulse",
             match_product("Pulse", self.products, issuer_codes=["hsbc_hk"]).code,
         )
-        self.assertIsNone(match_product("不存在的卡", self.products, issuer_codes=["ccb_cn"]))
+        self.assertIsNone(match_product("不存在的卡", self.products, issuer_codes=["ccb"]))
 
     def test_level_network_linkage(self) -> None:
         self.assertEqual("signature", level_for_weight(40, "visa"))
@@ -67,7 +67,7 @@ class CatalogResolverTest(unittest.TestCase):
 
     def test_auto_codes_are_stable(self) -> None:
         self.assertEqual(auto_issuer_code("某银行"), auto_issuer_code("某银行"))
-        self.assertTrue(auto_product_code("ccb_cn", "大山白").startswith("ccb_cn_auto_"))
+        self.assertTrue(auto_product_code("ccb", "大山白").startswith("ccb_auto_"))
 
     def test_single_network_and_type(self) -> None:
         self.assertEqual("visa", single_network(["VISA", "ALL"]))

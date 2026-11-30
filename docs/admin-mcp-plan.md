@@ -258,8 +258,8 @@ python scripts/wechat_activity_ingest.py \
 ```
 
 - **发卡行 code**：以英文缩写为准（`ccb` / `icbc` / `abc`）；国家放在独立的
-  `country_code`（`CN` / `HK` / `US`），不要写进 code。历史 code（`ccb_cn` 等）仍兼容，
-  resolver 会把 `ccb` 映射到已有 `ccb_cn`；新建时优先用英文缩写。
+  `country_code`（`CN` / `HK` / `US`），不要写进 code。历史 code（`ccb` 等）仍兼容，
+  resolver 会把 `ccb` 映射到已有 `ccb`；新建时优先用英文缩写。
 - **读取**：复用 `~/.agents/skills/wechat-summary/scripts/wechat_reader.py`，只读、Keychain 取密钥；
   `--account` 默认取 skill `.env` 的 `WECHAT_ACCOUNT`。
 - **模型**：`LLM_END_POINT` / `LLM_SECRET_KEY` / `LLM_MODEL`，优先参数，其次环境变量，
@@ -270,7 +270,7 @@ python scripts/wechat_activity_ingest.py \
 - **默认 dry-run**：输出 `groups / candidates / invalid / duplicates / ingest`，
   `--commit` 才写 `activity`；未知 bank/product 仍走严格校验。
 - **自动建卡**：LLM 可以输出「建行 / 龙卡白 / 建行大山白」这类中文名；脚本先按
-  简称/全名匹配已有发卡行与卡产品（建行 → ccb_cn，龙卡白 → ccb_platinum），
+  简称/全名匹配已有发卡行与卡产品（建行 → ccb，龙卡白 → ccb_platinum），
   匹配不到才生成创建计划。`--no-auto-cards` 可关闭自动创建。
 - **创建规则**：新卡的 code 为 `<issuer>_auto_<hash>`，alias/display_name 保留中文名；
   卡组织/卡种/等级从活动行的 networks/card_types/min_level_weight 推导

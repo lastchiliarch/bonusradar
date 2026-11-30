@@ -53,14 +53,14 @@ WHERE session_type <> 'user' AND status = 'active';
 
 ```sql
 INSERT INTO issuers (code, name, country_code, is_active, created_at, updated_at)
-VALUES ('cmb_cn', '招商银行', 'CN', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+VALUES ('cmb', '招商银行', 'CN', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
 ON DUPLICATE KEY UPDATE
   name = VALUES(name),
   country_code = VALUES(country_code),
   updated_at = UTC_TIMESTAMP(3);
 ```
 
-`code` 用小写 + 下划线（`cmb_cn`、`hsbc_hk`），一旦被 `user_cards` / `activity_cards` 引用就不要再改。
+`code` 用小写 + 下划线（`cmb`、`hsbc_hk`），一旦被 `user_cards` / `activity_cards` 引用就不要再改。
 
 ## 2. 补卡：卡产品
 
@@ -68,7 +68,7 @@ ON DUPLICATE KEY UPDATE
 INSERT INTO card_products
   (code, display_name, issuer_code, network_code, level_code, type_code, is_active, created_at, updated_at)
 VALUES
-  ('cmb_classic_platinum', '招商银行经典白金卡', 'cmb_cn', 'visa', 'platinum', 'credit', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
+  ('cmb_classic_platinum', '招商银行经典白金卡', 'cmb', 'visa', 'platinum', 'credit', 1, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3))
 ON DUPLICATE KEY UPDATE
   display_name = VALUES(display_name),
   issuer_code = VALUES(issuer_code),
@@ -98,7 +98,7 @@ from app.main import build_services, create_repository
 catalog = build_services(create_repository())["catalog_service"]
 print(catalog.upsert_card_product({
     "code": "cmb_classic_platinum", "display_name": "招商银行经典白金卡",
-    "issuer_code": "cmb_cn", "network_code": "visa", "level_code": "platinum", "type_code": "credit",
+    "issuer_code": "cmb", "network_code": "visa", "level_code": "platinum", "type_code": "credit",
 }))
 PY
 ```

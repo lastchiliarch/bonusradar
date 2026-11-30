@@ -18,7 +18,7 @@ def activity_row(doc_id: int, **kw) -> dict:
         "id": doc_id,
         "group_id": f"g{doc_id}",
         "title": f"活动{doc_id}",
-        "banks": ["ccb_cn"],
+        "banks": ["ccb"],
         "product_ids": ["ccb_platinum"],
         "countries": ["CN"],
         "regions": ["ALL"],
@@ -47,7 +47,7 @@ class McpSearchTest(unittest.TestCase):
                 activity_row(
                     2,
                     title="农行加油",
-                    banks=["abc_cn"],
+                    banks=["abc"],
                     product_ids=["abc_platinum"],
                     networks=["VISA"],
                     scenario="fuel",
@@ -84,7 +84,7 @@ class McpSearchTest(unittest.TestCase):
         self.assertEqual(3, result["total"])
 
     def test_filters(self) -> None:
-        self.assertEqual([2], [item["id"] for item in self.search(bank="abc_cn")["items"]])
+        self.assertEqual([2], [item["id"] for item in self.search(bank="abc")["items"]])
         self.assertEqual([2], [item["id"] for item in self.search(network="visa")["items"]])
         self.assertEqual([2], [item["id"] for item in self.search(scenario="FUEL")["items"]])
         self.assertEqual([1], [item["id"] for item in self.search(keyword="商超")["items"]])

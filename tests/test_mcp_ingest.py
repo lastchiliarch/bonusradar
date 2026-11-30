@@ -16,7 +16,7 @@ NOW = int(time.time())
 def activity_row(doc_id=None, **kw) -> dict:
     base = {
         "title": "建行满1000减50",
-        "banks": ["ccb_cn"],
+        "banks": ["ccb"],
         "product_ids": ["ccb_platinum"],
         "countries": ["CN"],
         "regions": ["ALL"],
@@ -157,7 +157,7 @@ class McpIngestTest(unittest.TestCase):
     def test_catalog_create_refuses_existing_code(self) -> None:
         result = create_catalog(
             self.h.catalog_service,
-            issuer={"code": "ccb_cn", "name": "重复银行"},
+            issuer={"code": "ccb", "name": "重复银行"},
             dry_run=False,
         )
         self.assertFalse(result["ok"])
@@ -166,7 +166,7 @@ class McpIngestTest(unittest.TestCase):
     def test_catalog_create_rejects_same_name_with_other_code(self) -> None:
         result = create_catalog(
             self.h.catalog_service,
-            issuer={"code": "ccb", "name": "建设银行", "country_code": "CN"},
+            issuer={"code": "ccb2", "name": "建设银行", "country_code": "CN"},
             dry_run=False,
         )
         self.assertFalse(result["ok"])

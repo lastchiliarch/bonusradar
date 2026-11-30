@@ -236,7 +236,7 @@ def save_catalog(
             if mode == "create" and current is not None:
                 raise ValidationError(f"issuer {code} already exists")
             if mode == "create":
-                # 按名称+国家查重：ccb 与已有 ccb_cn 不能重复建
+                # 按名称+国家查重：同名同国家不能重复建
                 existing_name = next(
                     (
                         item
@@ -612,9 +612,9 @@ def create_mcp_server(
     ) -> dict:
         """新建发卡行/卡产品；code 已存在会报错，不覆盖（默认 dry-run）。
 
-        issuer:  {"code": "psbc_cn", "name": "中国邮政储蓄银行", "country_code": "CN"}
+        issuer:  {"code": "psbc", "name": "中国邮政储蓄银行", "country_code": "CN"}
         product: {"code": "psbc_credit", "display_name": "邮储信用卡",
-                  "alias": "邮储信用卡", "issuer_code": "psbc_cn",
+                  "alias": "邮储信用卡", "issuer_code": "psbc",
                   "network_code": "unionpay", "level_code": "platinum",
                   "type_code": "credit"}
         """

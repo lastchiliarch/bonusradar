@@ -37,7 +37,7 @@ FAKE_LLM = json.dumps(
         "activities": [
             {
                 "title": "建行满1000减50",
-                "banks": ["ccb_cn"],
+                "banks": ["ccb"],
                 "product_ids": ["ccb_platinum"],
                 "countries": ["CN"],
                 "regions": ["ALL"],
@@ -181,7 +181,7 @@ class WechatActivityPipelineTest(unittest.TestCase):
         self.assertEqual(0, code, preview)
         planned = preview["catalog_plan"]["products"]
         self.assertEqual(1, len(planned))
-        self.assertEqual("ccb_cn", planned[0]["issuer_code"])
+        self.assertEqual("ccb", planned[0]["issuer_code"])
         self.assertIsNone(self.repo.get_card_product(planned[0]["code"]))
 
         code, committed = self.run_pipeline("--commit", llm=llm)
@@ -189,7 +189,7 @@ class WechatActivityPipelineTest(unittest.TestCase):
         product = self.repo.get_card_product(planned[0]["code"])
         self.assertIsNotNone(product)
         self.assertEqual("建行大山白", product.alias)
-        self.assertEqual("ccb_cn", product.issuer_code)
+        self.assertEqual("ccb", product.issuer_code)
         self.assertEqual("platinum", product.level_code)
 
     def test_ambiguous_bank_is_reported(self) -> None:
@@ -217,7 +217,7 @@ class WechatActivityPipelineTest(unittest.TestCase):
         self.assertEqual(2, len(report["ambiguous"]), "两个群各一条歧义")
         record = report["ambiguous"][0]
         self.assertEqual("banks", record["field"])
-        self.assertEqual(("hsbc_cn", "hsbc_hk"), tuple(record["candidates"]))
+        self.assertEqual(("hsbc", "hsbc_hk"), tuple(record["candidates"]))
         self.assertEqual(0, report["ingest"]["imported"])
         log_file = Path(self.tmp.name) / "ambiguous.jsonl"
         self.assertTrue(log_file.exists())
