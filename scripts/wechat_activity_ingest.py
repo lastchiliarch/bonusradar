@@ -762,16 +762,21 @@ PLATFORM_TOKENS: tuple[str, ...] = (
     "铁路", "12306", "航空", "东航", "国航", "南航", "猫眼", "淘票票", "网易", "腾讯视频",
 )
 
-#: 能说明「怎么参与」的入口线索（小程序/APP/链接/报名…）。
-#: 注意「满/减/返」只是优惠语义，不能算交代了参与方式。
+#: 能说明「怎么参与」的入口线索（小程序/APP/链接/报名/银行自己的 App 名…）。
+#: 注意「满/减/返/折」只是优惠语义，单独出现不算交代了参与方式。
 HOW_TOKENS: tuple[str, ...] = (
-    "小程序", "公众号", "app", "链接", "扫码", "报名", "入口", "搜索", "活动页", "http", "邀约",
+    "小程序", "公众号", "服务号", "app", "链接", "扫码", "报名", "入口", "搜索", "搜",
+    "活动页", "http", "邀约", "折",
+    # 银行/支付 App 名，用户照着就能找到入口
+    "掌上生活", "建行生活", "买单吧", "发现精彩", "工银e生活", "e生活", "掌银",
+    "手机银行", "动卡空间", "阳光惠生活", "云闪付",
 )
 
-#: raw_json 里能说明参与方式的字段
+#: raw_json 里能说明参与方式的字段。**不能把 description 算进来**：它是模型照着
+#: 群聊随口一句生成的，会让「卧槽上个月汇丰餐饮忘刷了」这种也判成「说清了怎么参与」。
 HOW_FIELDS: tuple[str, ...] = (
-    "description", "participation_condition", "participation_steps",
     "source_url", "deep_link", "landing_page_url",
+    "participation_condition", "participation_steps",
 )
 
 
@@ -800,7 +805,7 @@ def activity_is_vague(row: dict[str, Any]) -> str | None:
     text = " ".join(
         [
             str(row.get("title") or ""),
-            str(raw.get("evidence") or ""),
+            " ".join(str(item) for item in raw.get("evidence")) if isinstance(raw.get("evidence"), list) else str(raw.get("evidence") or ""),
             str(raw.get("summary") or ""),
             str(raw.get("description") or ""),
         ]
@@ -829,7 +834,7 @@ def activity_is_vague(row: dict[str, Any]) -> str | None:
         has_how = any(token in text for token in HOW_TOKENS)
     if not has_how and specific_bank:
         # 银行短信常见形态：没有链接，但「XX银行 满2万返30」已经说清怎么参加
-        if amounts > 0 or any(token in text for token in ("满", "减", "返", "立减", "刷卡金", "倍积分")):
+        if amounts > 0 or any(token in text for token in ("满", "减", "返", "折", "立减", "刷卡金", "倍积分")):
             has_how = True
 
     if not has_subject:
