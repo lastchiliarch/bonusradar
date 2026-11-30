@@ -20,7 +20,7 @@ class UserCardFlowTest(HarnessTestCase):
         body = response.json()
         self.assertEqual("hsbc_hk_pulse", body["product_code"])
         self.assertEqual("汇丰 Pulse 信用卡", body["product_name"])
-        self.assertEqual("香港汇丰银行", body["issuer_name"])
+        self.assertEqual("汇丰银行", body["issuer_name"])
         self.assertEqual("Pulse", body["alias"])
         self.assertEqual("主力卡", body["nickname"])
         self.assertEqual("主力卡", body["display_name"])
@@ -152,7 +152,7 @@ class UserCardFlowTest(HarnessTestCase):
         self.assertEqual(0, remaining["total"])
 
     def test_catalog_endpoints_are_read_only(self) -> None:
-        catalog = self.h.client.get("/api/user/card-catalog", params={"issuer_code": "hsbc_hk"})
+        catalog = self.h.client.get("/api/user/card-catalog", params={"issuer_code": "hsbc"})
         self.assertEqual(200, catalog.status_code, catalog.text)
         codes = [item["code"] for item in catalog.json()["items"]]
         self.assertIn("hsbc_hk_pulse", codes)

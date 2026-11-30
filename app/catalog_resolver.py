@@ -46,12 +46,12 @@ BANK_ALIASES: dict[str, str] = {
     "长沙银行": "csbank", "长沙": "csbank",
     "武汉农商行": "whrcb", "武汉农商": "whrcb", "武汉农村商业银行": "whrcb",
     "汇丰中国": "hsbc", "汇丰银行（中国）": "hsbc",
-    "汇丰香港": "hsbc_hk", "香港汇丰": "hsbc_hk", "香港汇丰银行": "hsbc_hk",
-    "渣打香港": "scb_hk", "渣打": "scb_hk",
-    "中银香港": "boc_hk",
-    "东亚": "bea_hk", "东亚银行": "bea_hk",
-    "花旗香港": "citi_hk", "花旗": "citi_hk",
-    "运通香港": "amex_hk", "美国运通香港": "amex_hk",
+    "汇丰香港": "hsbc", "香港汇丰": "hsbc", "香港汇丰银行": "hsbc",
+    "渣打香港": "scb", "渣打": "scb",
+    "中银香港": "boc",
+    "东亚": "bea", "东亚银行": "bea",
+    "花旗香港": "citi", "花旗": "citi",
+    "运通香港": "amex", "美国运通香港": "amex",
 }
 
 #: 中文简称 -> 英文银行 code（不带国家后缀）；新建发卡行时优先用它
@@ -77,12 +77,12 @@ ENGLISH_BANK_CODES: dict[str, str] = {
     "长沙银行": "csbank", "长沙": "csbank",
     "武汉农商行": "whrcb", "武汉农商": "whrcb", "武汉农村商业银行": "whrcb",
     "汇丰中国": "hsbc", "汇丰银行（中国）": "hsbc",
-    "汇丰香港": "hsbc_hk", "香港汇丰": "hsbc_hk", "香港汇丰银行": "hsbc_hk",
-    "渣打香港": "scb_hk", "渣打": "scb_hk",
-    "中银香港": "boc_hk",
-    "东亚": "bea_hk", "东亚银行": "bea_hk",
-    "花旗香港": "citi_hk", "花旗": "citi_hk",
-    "运通香港": "amex_hk", "美国运通香港": "amex_hk",
+    "汇丰香港": "hsbc", "香港汇丰": "hsbc", "香港汇丰银行": "hsbc",
+    "渣打香港": "scb", "渣打": "scb",
+    "中银香港": "boc",
+    "东亚": "bea", "东亚银行": "bea",
+    "花旗香港": "citi", "花旗": "citi",
+    "运通香港": "amex", "美国运通香港": "amex",
 }
 
 #: 无歧义、可以作为「汇丰」这类词的候选
@@ -128,7 +128,9 @@ def _issuer_variants(issuer: Issuer) -> set[str]:
 def _country_match(issuer: Issuer, countries: set[str]) -> bool:
     if not countries or "ALL" in countries:
         return True
-    return (issuer.country_code or "CN").upper() in countries
+    if not issuer.country_code:
+        return True  # 多国家银行（如汇丰），具体国家在 card_products.country_code
+    return issuer.country_code.upper() in countries
 
 
 def resolve_bank(

@@ -65,7 +65,7 @@ class SchemaMigrationTest(unittest.TestCase):
     def test_legacy_schema_is_upgraded(self) -> None:
         connection = FakeConnection(
             {
-                "card_products": ["code", "display_name", "issuer_code", "network_code", "level_code", "type_code"],
+                "card_products": ["code", "display_name", "issuer_code", "country_code", "network_code", "level_code", "type_code"],
                 "user_cards": ["id", "user_id", "product_code", "user_label", "is_primary", "opened_at"],
                 "users": ["id", "user_uid", "username"],
                 "card_requests": ["id", "user_id", "input_text", "note", "status"],
@@ -86,7 +86,7 @@ class SchemaMigrationTest(unittest.TestCase):
 
     def test_migration_is_idempotent(self) -> None:
         tables = {
-            "card_products": ["code", "display_name", "alias", "issuer_code"],
+            "card_products": ["code", "display_name", "alias", "issuer_code", "country_code"],
             "user_cards": ["id", "user_id", "product_code", "nickname", "issue_region"],
             "users": ["id", "user_uid", "province_code", "city_code"],
             "activity": [
@@ -107,7 +107,7 @@ class SchemaMigrationTest(unittest.TestCase):
 
     def test_adding_nickname_when_both_columns_exist(self) -> None:
         tables = {
-            "card_products": ["code", "display_name", "alias"],
+            "card_products": ["code", "display_name", "alias", "country_code"],
             "user_cards": ["id", "user_id", "product_code", "nickname", "user_label", "issue_region"],
             "users": ["id", "user_uid", "province_code", "city_code"],
             "card_requests": ["id", "user_id", "input_text", "nickname"],

@@ -397,6 +397,7 @@ def plan_catalog(
                 "display_name": token,
                 "alias": token,
                 "issuer_code": issuer_code,
+                "country_code": next((item for item in countries if item != "ALL"), "CN"),
                 "network_code": network,
                 "level_code": level,
                 "type_code": card_type,

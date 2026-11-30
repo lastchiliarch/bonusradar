@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS `card_products` (
   `display_name` VARCHAR(128) NOT NULL,
   `alias` VARCHAR(64) DEFAULT NULL,
   `issuer_code` VARCHAR(64) NOT NULL,
+  `country_code` VARCHAR(8) NOT NULL DEFAULT 'CN',
   `network_code` VARCHAR(32) DEFAULT NULL,
   `level_code` VARCHAR(32) DEFAULT NULL,
   `type_code` VARCHAR(16) DEFAULT NULL,
@@ -256,6 +257,11 @@ MYSQL_COLUMN_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
         "card_products",
         "alias",
         "ALTER TABLE `card_products` ADD COLUMN `alias` VARCHAR(64) DEFAULT NULL AFTER `display_name`",
+    ),
+    (
+        "card_products",
+        "country_code",
+        "ALTER TABLE `card_products` ADD COLUMN `country_code` VARCHAR(8) NOT NULL DEFAULT 'CN' AFTER `issuer_code`",
     ),
     (
         "users",

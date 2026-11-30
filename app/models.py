@@ -261,6 +261,7 @@ class CardProduct:
     updated_at: datetime
     alias: str | None = None
     issuer_name: str | None = None
+    country_code: str = "CN"
 
     def to_dict(self) -> dict[str, Any]:
         payload = serialize_dataclass(self)
@@ -279,6 +280,7 @@ class CreateCardProductCommand:
     level_code: str | None
     type_code: str | None
     alias: str | None = None
+    country_code: str = "CN"
 
 
 @dataclass(slots=True)

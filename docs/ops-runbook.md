@@ -60,7 +60,7 @@ ON DUPLICATE KEY UPDATE
   updated_at = UTC_TIMESTAMP(3);
 ```
 
-`code` 用小写 + 下划线（`cmb`、`hsbc_hk`），一旦被 `user_cards` / `activity_cards` 引用就不要再改。
+`code` 用小写 + 下划线（`cmb`、`hsbc`），一旦被 `user_cards` / `activity_cards` 引用就不要再改。
 
 ## 2. 补卡：卡产品
 

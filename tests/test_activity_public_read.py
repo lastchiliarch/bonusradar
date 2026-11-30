@@ -82,7 +82,7 @@ class PublicActivityReadTest(HarnessTestCase):
         self.import_rows(
             [
                 activity_row(1),
-                activity_row(2, title="汇丰 Pulse 4.4%", banks=["hsbc_hk"], networks=["VISA"]),
+                activity_row(2, title="汇丰 Pulse 4.4%", banks=["hsbc"], networks=["VISA"]),
             ]
         )
         by_keyword = self.h.client.get("/api/activities", params={"keyword": "汇丰"}).json()

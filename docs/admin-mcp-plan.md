@@ -257,8 +257,11 @@ python scripts/wechat_activity_ingest.py \
   --since 2026-11-21 --until 2026-11-28 --commit
 ```
 
-- **发卡行 code**：统一英文缩写（`ccb` / `icbc` / `abc`）；国家放在独立的
-  `country_code`（`CN` / `HK` / `US`），不要写进 code。已不再保留 `_cn` 兼容层。
+- **发卡行 code**：统一英文缩写（`ccb` / `icbc` / `abc` / `hsbc`）；国家放在独立的
+  `country_code`（`CN` / `HK` / `US`），不写进 code，也不再保留 `_cn` / `_hk` 后缀。
+- **跨国家银行**：如汇丰、BOC 共用 `hsbc` / `boc`，由 `card_products.country_code`
+  区分 CN/HK；`issuers.country_code = NULL` 表示多国家。迁移脚本：
+  `python scripts/migrate_issuer_country.py --dry-run` / `--commit`。
 - **读取**：复用 `~/.agents/skills/wechat-summary/scripts/wechat_reader.py`，只读、Keychain 取密钥；
   `--account` 默认取 skill `.env` 的 `WECHAT_ACCOUNT`。
 - **模型**：`LLM_END_POINT` / `LLM_SECRET_KEY` / `LLM_MODEL`，优先参数，其次环境变量，

@@ -193,6 +193,11 @@ class WechatActivityPipelineTest(unittest.TestCase):
         self.assertEqual("platinum", product.level_code)
 
     def test_ambiguous_bank_is_reported(self) -> None:
+        from app.models import CreateIssuerCommand
+
+        self.repo.upsert_issuer(
+            CreateIssuerCommand(code="hsbc2", name="汇丰银行", country_code="CN")
+        )
         llm = json.dumps(
             {
                 "activities": [
@@ -217,7 +222,7 @@ class WechatActivityPipelineTest(unittest.TestCase):
         self.assertEqual(2, len(report["ambiguous"]), "两个群各一条歧义")
         record = report["ambiguous"][0]
         self.assertEqual("banks", record["field"])
-        self.assertEqual(("hsbc", "hsbc_hk"), tuple(record["candidates"]))
+        self.assertEqual(("hsbc", "hsbc2"), tuple(record["candidates"]))
         self.assertEqual(0, report["ingest"]["imported"])
         log_file = Path(self.tmp.name) / "ambiguous.jsonl"
         self.assertTrue(log_file.exists())

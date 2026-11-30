@@ -60,14 +60,17 @@ def build_user_cards(
         if product is None:
             continue
         issuer_code = product.issuer_code or ""
-        if issuer_code not in issuer_country:
-            issuer = catalog_repository.get_issuer(issuer_code)
-            issuer_country[issuer_code] = (issuer.country_code if issuer else None) or DEFAULT_COUNTRY
+        country = (product.country_code or "").strip().upper()
+        if not country:
+            if issuer_code not in issuer_country:
+                issuer = catalog_repository.get_issuer(issuer_code)
+                issuer_country[issuer_code] = (issuer.country_code if issuer else None) or DEFAULT_COUNTRY
+            country = issuer_country[issuer_code]
         result.append(
             UserCard(
                 card_id=str(getattr(card, "id", "")),
                 card_name=product.alias or product.display_name or card.product_code,
-                country=issuer_country[issuer_code],
+                country=country,
                 regions=tuple(user_regions),
                 bank=issuer_code,
                 network=(product.network_code or "unionpay").upper(),

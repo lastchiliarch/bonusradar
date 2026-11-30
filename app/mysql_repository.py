@@ -380,10 +380,10 @@ class MySQLRepository(
         self._execute(
             """
             INSERT INTO card_products
-              (code, display_name, alias, issuer_code, network_code, level_code, type_code, is_active, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s, %s)
+              (code, display_name, alias, issuer_code, country_code, network_code, level_code, type_code, is_active, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s)
             ON DUPLICATE KEY UPDATE display_name = VALUES(display_name), alias = VALUES(alias),
-              issuer_code = VALUES(issuer_code),
+              issuer_code = VALUES(issuer_code), country_code = VALUES(country_code),
               network_code = VALUES(network_code), level_code = VALUES(level_code), type_code = VALUES(type_code),
               updated_at = VALUES(updated_at)
             """,
@@ -392,6 +392,7 @@ class MySQLRepository(
                 command.display_name,
                 command.alias,
                 command.issuer_code,
+                command.country_code,
                 command.network_code,
                 command.level_code,
                 command.type_code,
@@ -900,6 +901,7 @@ class MySQLRepository(
             display_name=row["display_name"],
             alias=row.get("alias"),
             issuer_code=row["issuer_code"],
+            country_code=row.get("country_code") or "CN",
             network_code=row["network_code"],
             level_code=row["level_code"],
             type_code=row["type_code"],

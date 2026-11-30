@@ -50,7 +50,7 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 .venv/bin/python -m app.main seed-catalog
 ```
 
-种子数据在 `app/card_catalog_seed.py`（27 家发卡行、45 张常见卡）。上线前请按目标用户持卡情况继续补充。
+种子数据在 `app/card_catalog_seed.py`（25 家发卡行、45 张常见卡）。上线前请按目标用户持卡情况继续补充。
 
 **没有管理后台，也没有管理接口**：补卡、发活动、上下线和卡请求都直接改库（或走导入 CLI），
 常用 SQL 模板见 `docs/ops-runbook.md`。

@@ -111,6 +111,26 @@ class McpSearchTest(unittest.TestCase):
         by_name = self.search(username="searchuser")
         self.assertEqual(1, by_name["total"])
 
+    def test_user_mode_uses_product_country(self) -> None:
+        """汇丰中国/香港共用 hsbc code，卡的国家必须来自产品 country_code。"""
+        self.h.import_activities(
+            [
+                activity_row(
+                    10,
+                    title="香港汇丰 Pulse 活动",
+                    banks=["hsbc"],
+                    product_ids=["HSBC_HK_PULSE"],
+                    countries=["HK"],
+                )
+            ]
+        )
+        account = self.h.create_account("hkcards", email="hk@example.com")
+        self.h.account_service.update_region(account.user_uid, "81", None)
+        self.h.bind_card(account.user_uid, "hsbc_hk_pulse")
+        result = self.search(user_id=account.user_uid)
+        self.assertEqual(1, result["total"])
+        self.assertEqual(10, result["items"][0]["id"])
+
     def test_user_mode_without_cards(self) -> None:
         account = self.h.create_account("nocard")
         result = self.search(user_id=account.user_uid)

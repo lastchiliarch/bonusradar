@@ -263,8 +263,16 @@ class CardCatalogService:
         code = self._required_text(payload.get("code"), "code")
         display_name = self._required_text(payload.get("display_name"), "display_name")
         issuer_code = self._required_text(payload.get("issuer_code"), "issuer_code")
-        if issuer_code != assume_issuer and self.repository.get_issuer(issuer_code) is None:
+        issuer = self.repository.get_issuer(issuer_code)
+        if issuer_code != assume_issuer and issuer is None:
             raise ValidationError(f"issuer {issuer_code} does not exist")
+
+        country_code = payload.get("country_code")
+        if country_code in (None, ""):
+            country_code = (issuer.country_code if issuer is not None else None) or "CN"
+        country_code = str(country_code).strip().upper()
+        if len(country_code) > 8:
+            raise ValidationError("country_code must be at most 8 characters")
 
         network_code = payload.get("network_code")
         if network_code is not None:
@@ -294,6 +302,7 @@ class CardCatalogService:
             "code": code,
             "display_name": display_name,
             "issuer_code": issuer_code,
+            "country_code": country_code,
             "network_code": network_code,
             "level_code": level_code,
             "type_code": type_code,
