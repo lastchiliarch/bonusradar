@@ -814,12 +814,14 @@ def activity_is_vague(row: dict[str, Any]) -> str | None:
     banks = [str(item).strip().upper() for item in _as_token_list(row.get("banks"))]
     specific_bank = any(token and token != "ALL" for token in banks)
 
+    specific_card_brand = False
     has_subject = specific_bank
     if not has_subject:
         for name in ("networks", "product_ids", "merchants", "card_types"):
             tokens = [str(item).strip().upper() for item in _as_token_list(row.get(name))]
             if any(token and token != "ALL" for token in tokens):
                 has_subject = True
+                specific_card_brand = True
                 break
     if not has_subject:
         has_subject = any(token.lower() in text for token in PLATFORM_TOKENS)
@@ -832,9 +834,12 @@ def activity_is_vague(row: dict[str, Any]) -> str | None:
     has_how = any(str(raw.get(field) or "").strip() for field in HOW_FIELDS)
     if not has_how:
         has_how = any(token in text for token in HOW_TOKENS)
-    if not has_how and specific_bank:
-        # 银行短信常见形态：没有链接，但「XX银行 满2万返30」已经说清怎么参加
-        if amounts > 0 or any(token in text for token in ("满", "减", "返", "折", "立减", "刷卡金", "倍积分")):
+    if not has_how and (specific_bank or specific_card_brand):
+        # 银行短信常见形态：没有链接，但「XX银行 满2万返30」「Visa 满3万送好礼」已经说清了
+        if amounts > 0 or any(
+            token in text
+            for token in ("满", "减", "返", "折", "立减", "刷卡金", "倍积分", "抽奖", "转盘", "礼金", "好礼", "达标", "领取")
+        ):
             has_how = True
 
     if not has_subject:
