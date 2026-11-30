@@ -435,3 +435,59 @@ class WechatActivityPipelineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OneMessageManyActivitiesTest(unittest.TestCase):
+    """一条消息里列出多个活动时，不能因为 source_ref 相同被丢掉。"""
+
+    def test_two_activities_in_one_message_both_import(self) -> None:
+        from scripts import wechat_activity_ingest as pipeline
+
+        message_ids = ["m1"]
+        first = pipeline.normalize_candidate(
+            {
+                "title": "浦发银行66美食周二半价券",
+                "banks": ["SPDB"],
+                "threshold_amount": 66,
+                "discount_amount": 33,
+                "source_message_ids": message_ids,
+            },
+            group="群一",
+            timezone_name="Asia/Shanghai",
+            model="test",
+        )
+        second = pipeline.normalize_candidate(
+            {
+                "title": "兴业银行6元喝饮品",
+                "banks": ["CIB"],
+                "threshold_amount": 6,
+                "discount_amount": 6,
+                "source_message_ids": message_ids,
+            },
+            group="群一",
+            timezone_name="Asia/Shanghai",
+            model="test",
+        )
+        self.assertNotEqual(
+            first["raw_json"]["source_ref"],
+            second["raw_json"]["source_ref"],
+            "同一条消息里的不同活动必须有不同的 source_ref",
+        )
+
+    def test_same_activity_reextracted_keeps_the_same_ref(self) -> None:
+        from scripts import wechat_activity_ingest as pipeline
+
+        payload = {
+            "title": "浦发银行66美食周二半价券",
+            "banks": ["SPDB"],
+            "threshold_amount": 66,
+            "discount_amount": 33,
+            "source_message_ids": ["m1"],
+        }
+        left = pipeline.normalize_candidate(
+            dict(payload), group="群一", timezone_name="Asia/Shanghai", model="test"
+        )
+        right = pipeline.normalize_candidate(
+            dict(payload), group="群一", timezone_name="Asia/Shanghai", model="other-model"
+        )
+        self.assertEqual(left["raw_json"]["source_ref"], right["raw_json"]["source_ref"])

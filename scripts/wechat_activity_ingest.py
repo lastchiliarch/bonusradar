@@ -575,13 +575,21 @@ def normalize_candidate(
     if isinstance(source_ids, str):
         source_ids = [source_ids]
     source_ids = sorted({str(item).strip() for item in source_ids if str(item).strip()})
+    # 一条群消息里经常一次列出好几个活动（「今日线报」那种），只用「群 + 消息 id」当
+    # source_ref 会把它们当成同一条的重复。所以后面统一再拼一个「活动自身」的指纹。
+    activity_tag = hashlib.sha1(
+        "|".join(
+            str(candidate.get(key) or "")
+            for key in ("title", "threshold_amount", "discount_amount", "start_time", "end_time")
+        ).encode("utf-8")
+    ).hexdigest()[:10]
     if not source_ids:
         digest = hashlib.sha1(
             f"{group}|{candidate.get('title')}|{candidate.get('start_time')}".encode("utf-8")
         ).hexdigest()[:16]
-        source_ref = f"wechat:{group}:{digest}"
+        source_ref = f"wechat:{group}:{digest}:{activity_tag}"
     else:
-        source_ref = f"wechat:{group}:{'+'.join(source_ids)}"
+        source_ref = f"wechat:{group}:{'+'.join(source_ids)}:{activity_tag}"
 
     raw_json = dict(row.get("raw_json") or {}) if isinstance(row.get("raw_json"), dict) else {}
     raw_json.update(
