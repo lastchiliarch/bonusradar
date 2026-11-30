@@ -257,9 +257,8 @@ python scripts/wechat_activity_ingest.py \
   --since 2026-11-21 --until 2026-11-28 --commit
 ```
 
-- **发卡行 code**：以英文缩写为准（`ccb` / `icbc` / `abc`）；国家放在独立的
-  `country_code`（`CN` / `HK` / `US`），不要写进 code。历史 code（`ccb` 等）仍兼容，
-  resolver 会把 `ccb` 映射到已有 `ccb`；新建时优先用英文缩写。
+- **发卡行 code**：统一英文缩写（`ccb` / `icbc` / `abc`）；国家放在独立的
+  `country_code`（`CN` / `HK` / `US`），不要写进 code。已不再保留 `_cn` 兼容层。
 - **读取**：复用 `~/.agents/skills/wechat-summary/scripts/wechat_reader.py`，只读、Keychain 取密钥；
   `--account` 默认取 skill `.env` 的 `WECHAT_ACCOUNT`。
 - **模型**：`LLM_END_POINT` / `LLM_SECRET_KEY` / `LLM_MODEL`，优先参数，其次环境变量，

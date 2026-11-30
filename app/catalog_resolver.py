@@ -88,9 +88,6 @@ ENGLISH_BANK_CODES: dict[str, str] = {
 #: 无歧义、可以作为「汇丰」这类词的候选
 _AMBIGUOUS = {"汇丰", "hsbc", "中银"}
 
-#: code 的等价形式：ccb / ccb / ccb_hk 都视为同一家银行的不同地区实体
-_CODE_REGIONS = ("_cn", "_hk", "_us")
-
 _NORMALIZE_RE = re.compile(r"[\s（）()、,，.。·\-—_]+")
 _SUFFIXES = ("股份有限公司", "有限公司", "银行", "信用卡", "白金卡", "金卡")
 
@@ -151,40 +148,16 @@ def resolve_bank(
         if issuer.code.upper() == upper:
             return BankResolution(issuer.code)
 
-    # 英文缩写：ccb -> ccb / ccb_hk / ccb
-    if re.fullmatch(r"[A-Za-z0-9_]+", raw):
-        base = raw.lower()
-        for suffix in _CODE_REGIONS:
-            if base.endswith(suffix):
-                base = base[: -len(suffix)]
-                break
-        countries_set = {str(item).upper() for item in countries if str(item).strip()}
-        matched = [
-            issuer
-            for issuer in issuer_list
-            if issuer.code.lower() in {base, base + "_cn", base + "_hk", base + "_us"}
-            and _country_match(issuer, countries_set)
-        ]
-        if matched:
-            codes = tuple(sorted({issuer.code for issuer in matched}))
-            return BankResolution(codes[0]) if len(codes) == 1 else BankResolution(None, codes)
-
     alias = BANK_ALIASES.get(raw) or BANK_ALIASES.get(normalize_name(raw))
     if alias:
-        base = alias.lower()
-        for suffix in _CODE_REGIONS:
-            if base.endswith(suffix):
-                base = base[: -len(suffix)]
-                break
         matched = [
             issuer
             for issuer in issuer_list
-            if issuer.code.lower() in {base, base + "_cn", base + "_hk", base + "_us"}
+            if issuer.code.lower() == alias.lower()
             and _country_match(issuer, {str(item).upper() for item in countries if str(item).strip()})
         ]
         if matched:
-            codes = tuple(sorted({issuer.code for issuer in matched}))
-            return BankResolution(codes[0]) if len(codes) == 1 else BankResolution(None, codes)
+            return BankResolution(matched[0].code)
         return BankResolution(alias)
 
     needle = normalize_name(raw)
