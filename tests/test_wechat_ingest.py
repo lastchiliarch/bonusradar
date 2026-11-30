@@ -361,7 +361,8 @@ class WechatActivityPipelineTest(unittest.TestCase):
         self.assertTrue(log_file.exists())
         self.assertEqual(2, len(log_file.read_text(encoding="utf-8").splitlines()))
 
-    def test_no_auto_cards_leaves_unknown_code(self) -> None:
+    def test_no_auto_cards_skips_row_with_unknown_card(self) -> None:
+        """--no-auto-cards 时解析不出卡的行单条跳过，不拖累其它活动入库。"""
         llm = json.dumps(
             {
                 "activities": [
@@ -381,7 +382,34 @@ class WechatActivityPipelineTest(unittest.TestCase):
         code, report = self.run_pipeline("--no-auto-cards", llm=llm)
         self.assertEqual(0, code)
         self.assertEqual([], report["catalog_plan"]["products"])
-        self.assertIn("建行大山白", [code.upper() for code in report["ingest"]["unknown_product_ids"]])
+        self.assertEqual(0, report["ingest"]["imported"])
+        skipped = report["skipped_rows"]
+        self.assertEqual(len(skipped), len(report["candidates"]))
+        self.assertIn("product_ids:建行大山白", skipped[0]["missing"])
+
+    def test_unresolvable_row_does_not_block_the_batch(self) -> None:
+        """一条卡名找不到发卡行时，其它活动仍然入库（远端 strict_catalog 会整批拒）。"""
+
+        payload = json.loads(FAKE_LLM)
+        broken = {
+            "title": "万事达世界之际匹配携程金钻",
+            "banks": ["ALL"],
+            "product_ids": ["万事达世界之际"],
+            "countries": ["CN"],
+            "start_time": "2026-11-30T00:00:00+08:00",
+            "end_time": "2026-11-30T23:59:59+08:00",
+            # 来源消息 id 必须与已有活动不同，否则会先被 source_ref 当成同一条
+            "source_message_ids": ["m2"],
+        }
+        payload["activities"].append(broken)
+        code, report = self.run_pipeline("--commit", llm=json.dumps(payload, ensure_ascii=False))
+        self.assertEqual(0, code, report)
+        self.assertEqual(2, len(report["skipped_rows"]))
+        self.assertEqual("万事达世界之际匹配携程金钻", report["skipped_rows"][0]["title"])
+        self.assertEqual([], report["errors"], "跳过的行不算错误，否则水位永远不前进")
+        self.assertGreaterEqual(report["ingest"]["imported"], 1)
+        titles = [row["title"] for row in self.repo.load_activity_rows()]
+        self.assertNotIn("万事达世界之际匹配携程金钻", titles)
 
     def test_model_supplied_id_is_ignored(self) -> None:
         row = pipeline.normalize_candidate(

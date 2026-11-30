@@ -633,7 +633,8 @@ def plan_catalog(
             if not auto_create or _looks_like_code(token):
                 resolved_banks.append(token)
                 if _looks_like_code(token):
-                    errors.append({"title": row.get("title"), "bank": token, "error": "未知银行 code，不会自动创建"})
+                    # 未知 code 无法建目录：这一行整条跳过（不是整批报错）
+                    row.setdefault("_unresolved", []).append(f"banks:{token}")
                 continue
             key = normalize_name(token)
             code = planned_issuers.get(key)
@@ -671,16 +672,11 @@ def plan_catalog(
             if not auto_create or _looks_like_code(token):
                 resolved_products.append(token)
                 if _looks_like_code(token):
-                    errors.append({"title": row.get("title"), "card": token, "error": "未知卡产品 code，不会自动创建"})
+                    row.setdefault("_unresolved", []).append(f"product_ids:{token}")
                 continue
             if not bank_codes:
-                errors.append(
-                    {
-                        "title": row.get("title"),
-                        "card": token,
-                        "error": "缺少发卡行，无法自动创建卡产品",
-                    }
-                )
+                # 卡名认不出、又没有发卡行可以挂：这行跳过，别让整批被 strict_catalog 拒
+                row.setdefault("_unresolved", []).append(f"product_ids:{token}")
                 resolved_products.append(token)
                 continue
             issuer_code = bank_codes[0]
@@ -704,7 +700,45 @@ def plan_catalog(
 
         row["product_ids"] = _dedupe(resolved_products) or ["ALL"]
 
-    return {"plan": plan, "errors": errors, "invalid": invalid, "ambiguous": ambiguous, "notes": notes}
+    # 逐行标出「有 token 无论如何都进不了目录」的行：单条跳过，别让整批被
+    # strict_catalog 拒掉（一条卡名找不到发卡行不该拖累其它 9 条活动）
+    known_issuers = {str(getattr(item, "code", "")) .upper() for item in issuers} | {
+        str(item["code"]).upper() for item in plan["issuers"]
+    }
+    known_products = {str(getattr(item, "code", "")) .upper() for item in products} | {
+        str(item["code"]).upper() for item in plan["products"]
+    }
+    skipped: list[dict[str, Any]] = []
+    for row in rows:
+        missing: list[str] = list(row.pop("_unresolved", []))
+        for token in row.get("banks") or []:
+            token = str(token).strip()
+            if token and token.upper() != "ALL" and token.upper() not in known_issuers:
+                missing.append(f"banks:{token}")
+        for token in row.get("product_ids") or []:
+            token = str(token).strip()
+            if token and token.upper() != "ALL" and token.upper() not in known_products:
+                missing.append(f"product_ids:{token}")
+        if missing:
+            row["_skip"] = True
+            raw = row.get("raw_json") if isinstance(row.get("raw_json"), dict) else {}
+            skipped.append(
+                {
+                    "title": row.get("title"),
+                    "missing": missing,
+                    "source_group": raw.get("source_group"),
+                    "source_message_ids": raw.get("source_message_ids") or [],
+                }
+            )
+
+    return {
+        "plan": plan,
+        "errors": errors,
+        "invalid": invalid,
+        "ambiguous": ambiguous,
+        "notes": notes,
+        "skipped": skipped,
+    }
 
 
 def existing_source_refs(repository: Any) -> set[str]:
@@ -782,7 +816,7 @@ async def _remote_session(args: argparse.Namespace, rows: list[dict[str, Any]]) 
                 auto_create=not args.no_auto_cards,
                 require_id=False,
             )
-            rows = [row for row in rows if not row.pop("_blocked", False)]
+            rows = [row for row in rows if not row.pop("_blocked", False) and not row.pop("_skip", False)]
 
             created: dict[str, Any] = {"issuers": [], "products": [], "errors": []}
             if args.commit:
@@ -860,6 +894,7 @@ def main(argv: list[str] | None = None) -> int:
         "candidates": [],
         "duplicates": [],
         "near_duplicates": [],
+        "skipped_rows": [],
         "errors": [],
     }
     all_rows: list[dict[str, Any]] = []
@@ -957,6 +992,7 @@ def main(argv: list[str] | None = None) -> int:
             report["invalid"] = planned["invalid"]
             report["ambiguous"] = planned["ambiguous"]
             report["region_notes"] = planned.get("notes", [])
+            report["skipped_rows"] = planned.get("skipped", [])
             report["errors"].extend(planned["errors"])
             report["catalog_created"] = remote_result["created"]
             report["ingest"] = remote_result["ingest"]
@@ -986,6 +1022,7 @@ def main(argv: list[str] | None = None) -> int:
         report["invalid"] = planned["invalid"]
         report["ambiguous"] = planned["ambiguous"]
         report["region_notes"] = planned.get("notes", [])
+        report["skipped_rows"] = planned.get("skipped", [])
         report["errors"].extend(planned["errors"])
         if planned["ambiguous"]:
             log_path = Path(args.ambiguous_log) if args.ambiguous_log else ROOT / "log/ambiguous-catalog.jsonl"
@@ -994,7 +1031,7 @@ def main(argv: list[str] | None = None) -> int:
                 for item in planned["ambiguous"]:
                     handle.write(json.dumps(item, ensure_ascii=False) + "\n")
             report["ambiguous_log"] = str(log_path)
-        all_rows = [row for row in all_rows if not row.pop("_blocked", False)]
+        all_rows = [row for row in all_rows if not row.pop("_blocked", False) and not row.pop("_skip", False)]
 
         if args.dump_rows:
             report["rows"] = [
