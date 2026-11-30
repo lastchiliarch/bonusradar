@@ -74,7 +74,9 @@ if [ "$DRY_RUN" -eq 0 ]; then
   args+=(--commit)
 fi
 if [ "$MODE" = remote ]; then
-  args+=(--remote-url "$ACTIVITY_MCP_URL" --remote-token "$ACTIVITY_MCP_TOKEN")
+  # token 走环境变量（脚本默认读 ACTIVITY_MCP_TOKEN），不要放命令行：
+  # ps / /proc/<pid>/cmdline 对同机其他用户可见
+  args+=(--remote-url "$ACTIVITY_MCP_URL")
 fi
 [ -n "${WECHAT_ACTIVITY_AMBIGUOUS_LOG:-}" ] && args+=(--ambiguous-log "$WECHAT_ACTIVITY_AMBIGUOUS_LOG")
 [ -n "${WECHAT_ACTIVITY_STATE:-}" ] && args+=(--state-file "$WECHAT_ACTIVITY_STATE")
