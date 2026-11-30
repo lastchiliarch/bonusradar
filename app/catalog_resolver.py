@@ -52,7 +52,28 @@ BANK_ALIASES: dict[str, str] = {
     "东亚": "bea", "东亚银行": "bea",
     "花旗香港": "citi", "花旗": "citi",
     "运通香港": "amex", "美国运通香港": "amex",
+    "汇立": "welab", "汇立银行": "welab", "welab": "welab", "welab bank": "welab",
+    "浙商": "czb", "浙商银行": "czb",
+    "北京银行": "bob", "京行": "bob",
 }
+
+#: 这些「卡名」不是具体卡：模型经常把「信用卡/借记卡」当卡产品输出，
+#: 自动建目录会造出一张谁都匹配不上的幽灵卡（hash 都一样），一律退化成 ALL。
+GENERIC_PRODUCT_TOKENS: frozenset[str] = frozenset(
+    {
+        "信用卡", "借记卡", "银行卡", "储蓄卡", "卡", "各类卡", "任意卡", "所有卡",
+        "全部卡", "不限卡", "通用", "任意", "所有",
+    }
+)
+
+
+def is_generic_product(name: str) -> bool:
+    """「信用卡」「借记卡」这种不是卡产品，应该按 ALL 处理。"""
+
+    token = str(name or "").strip()
+    if not token:
+        return True
+    return normalize_name(token) in {normalize_name(item) for item in GENERIC_PRODUCT_TOKENS}
 
 #: 中文简称 -> 英文银行 code（不带国家后缀）；新建发卡行时优先用它
 ENGLISH_BANK_CODES: dict[str, str] = {
@@ -83,7 +104,28 @@ ENGLISH_BANK_CODES: dict[str, str] = {
     "东亚": "bea", "东亚银行": "bea",
     "花旗香港": "citi", "花旗": "citi",
     "运通香港": "amex", "美国运通香港": "amex",
+    "汇立": "welab", "汇立银行": "welab", "welab": "welab", "welab bank": "welab",
+    "浙商": "czb", "浙商银行": "czb",
+    "北京银行": "bob", "京行": "bob",
 }
+
+#: 这些「卡名」不是具体卡：模型经常把「信用卡/借记卡」当卡产品输出，
+#: 自动建目录会造出一张谁都匹配不上的幽灵卡（hash 都一样），一律退化成 ALL。
+GENERIC_PRODUCT_TOKENS: frozenset[str] = frozenset(
+    {
+        "信用卡", "借记卡", "银行卡", "储蓄卡", "卡", "各类卡", "任意卡", "所有卡",
+        "全部卡", "不限卡", "通用", "任意", "所有",
+    }
+)
+
+
+def is_generic_product(name: str) -> bool:
+    """「信用卡」「借记卡」这种不是卡产品，应该按 ALL 处理。"""
+
+    token = str(name or "").strip()
+    if not token:
+        return True
+    return normalize_name(token) in {normalize_name(item) for item in GENERIC_PRODUCT_TOKENS}
 
 #: 无歧义、可以作为「汇丰」这类词的候选
 _AMBIGUOUS = {"汇丰", "hsbc", "中银"}

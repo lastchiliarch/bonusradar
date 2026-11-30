@@ -38,6 +38,7 @@ from app.activity_row import validate_activity_row  # noqa: E402
 from app.catalog_resolver import (  # noqa: E402
     auto_issuer_code,
     auto_product_code,
+    is_generic_product,
     level_for_weight,
     match_product,
     normalize_name,
@@ -791,7 +792,8 @@ def plan_catalog(
         resolved_products: list[str] = []
         for token in row.get("product_ids") or []:
             token = str(token).strip()
-            if not token or token.upper() == "ALL":
+            if not token or token.upper() == "ALL" or is_generic_product(token):
+                # 「信用卡/借记卡」这类不是具体卡，按不限卡处理，别自动建幽灵卡
                 resolved_products.append("ALL")
                 continue
             matched = match_product(token, products, issuer_codes=bank_codes)
