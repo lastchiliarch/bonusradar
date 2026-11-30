@@ -77,6 +77,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--timezone", default=DEFAULT_TIMEZONE)
     parser.add_argument("--account", help="微信账号（默认取 skill .env 的 WECHAT_ACCOUNT）")
     parser.add_argument("--reader", default=os.getenv("WECHAT_READER_SCRIPT", str(DEFAULT_READER)))
+    parser.add_argument(
+        "--reader-app",
+        default=os.getenv("WECHAT_READER_APP", ""),
+        help="改用签名 app 读微信（推荐：TCC 只授权一次，且 app 只能读白名单群）",
+    )
     parser.add_argument("--reader-python", default=os.getenv("WECHAT_READER_PYTHON", sys.executable))
     parser.add_argument("--skill-env", default=os.getenv("WECHAT_SKILL_ENV", str(DEFAULT_SKILL_ENV)))
     parser.add_argument("--llm-endpoint", default=os.getenv("LLM_END_POINT"))
@@ -115,6 +120,79 @@ def read_env_file(path: str | Path) -> dict[str, str]:
     return values
 
 
+def _app_executable(app_path: str) -> Path:
+    """从 .app 里取可执行文件（读 Info.plist，不猜名字）。"""
+
+    app = Path(app_path).expanduser()
+    if app.suffix != ".app":
+        raise RuntimeError(f"--reader-app 必须指向 .app：{app}")
+    info = app / "Contents/Info.plist"
+    executable = app / "Contents/MacOS"
+    if not info.is_file():
+        raise RuntimeError(f"app 结构不完整：{app}")
+    import plistlib
+
+    name = plistlib.loads(info.read_bytes()).get("CFBundleExecutable")
+    if not isinstance(name, str) or not name:
+        raise RuntimeError(f"app 缺少 CFBundleExecutable：{app}")
+    target = executable / name
+    if not os.access(target, os.X_OK):
+        raise RuntimeError(f"app 可执行文件不可用：{target}")
+    return target
+
+
+def _iso_bound(value: str, timezone_name: str, *, end: bool = False) -> str:
+    """把 ``2026-11-30`` / ``2026-11-30T00:00:00`` 补成 app 要求的 +08 ISO。"""
+
+    from zoneinfo import ZoneInfo
+
+    text = str(value).strip()
+    if len(text) == 10:
+        text = f"{text}T{'23:59:59' if end else '00:00:00'}"
+    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=ZoneInfo(timezone_name))
+    return parsed.isoformat(timespec="seconds")
+
+
+def read_messages_via_app(
+    args: argparse.Namespace,
+    group: str,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    latest: int | None = None,
+) -> dict[str, Any]:
+    """走签名 app：请求只有一个 group + 时间范围/条数，app 侧再做白名单校验。"""
+
+    executable = _app_executable(args.reader_app)
+    request: dict[str, Any] = {"group": group}
+    if latest is not None:
+        request["latest"] = int(latest)
+    if since:
+        request["since"] = _iso_bound(since, args.timezone)
+    if until:
+        request["until"] = _iso_bound(until, args.timezone, end=True)
+
+    completed = subprocess.run(
+        [str(executable)],
+        input=json.dumps(request, ensure_ascii=False),
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    try:
+        payload = json.loads(completed.stdout or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    if not payload.get("ok"):
+        detail = payload.get("error") or (completed.stderr or "").strip() or "reader app failed"
+        raise RuntimeError(str(detail)[:300])
+    data = payload.get("data") or {}
+    messages = data.get("messages") or []
+    return {"group": data.get("group") or {"display_name": group}, "messages": messages, "count": len(messages)}
+
+
 def read_messages(
     args: argparse.Namespace,
     group: str,
@@ -123,6 +201,9 @@ def read_messages(
     until: str | None = None,
     latest: int | None = None,
 ) -> dict[str, Any]:
+    if getattr(args, "reader_app", ""):
+        return read_messages_via_app(args, group, since=since, until=until, latest=latest)
+
     cmd = [args.reader_python, args.reader]
     if args.account:
         cmd += ["--account", args.account]
@@ -854,7 +935,13 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(args, attr, None) in (None, "") and skill_env.get(key):
             setattr(args, attr, skill_env[key])
 
-    if not args.reader or not Path(args.reader).exists():
+    if args.reader_app:
+        try:
+            _app_executable(args.reader_app)
+        except RuntimeError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+    elif not args.reader or not Path(args.reader).exists():
         print(f"找不到微信读取脚本：{args.reader}", file=sys.stderr)
         return 2
     missing = [
@@ -973,6 +1060,36 @@ def main(argv: list[str] | None = None) -> int:
                 known_refs.add(source_ref)
                 all_rows.append(row)
                 report["candidates"].append({"group": group, "source_ref": source_ref, "title": row.get("title")})
+
+    if remote and not all_rows:
+        # 没有候选就别调远端：activity_ingest 明确要求 rows 非空，空调用会变成
+        # 「工具内部异常」，把整轮跑挂（水位也就永远不前进）
+        report["skipped"] = "no_candidates"
+        report["ingest"] = {
+            "ok": True,
+            "dry_run": not args.commit,
+            "imported": 0,
+            "duplicates": [],
+            "near_duplicates": [],
+            "rejected": [],
+            "assigned_ids": [],
+            "unknown_issuers": [],
+            "unknown_product_ids": [],
+        }
+        if args.output:
+            Path(args.output).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        if use_watermark and args.commit and not report["errors"]:
+            for work in group_work:
+                last = work.get("last")
+                if last:
+                    state["groups"][work["group"]] = {
+                        "last_timestamp": int(last.get("timestamp") or 0),
+                        "last_sort_seq": int(last.get("sort_seq") or 0),
+                        "last_server_id": str(last.get("server_id") or ""),
+                    }
+            save_watermark(args.state_file, state)
+        return 0
 
     if remote:
         import anyio
