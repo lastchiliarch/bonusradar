@@ -55,8 +55,10 @@ NEAR_DUPLICATE_MIN_SIMILARITY = 0.4
 LIST_FIELDS = ("product_ids", "countries", "card_types", "networks")
 #: 金额：两边都写了就必须一致，否则是不同档位
 AMOUNT_FIELDS = ("threshold_amount", "discount_amount")
-#: 场景类字段：金额缺失时的主要区分依据
-SCALAR_FIELDS = ("frequency", "reward_form", "scenario")
+#: 场景类字段：金额缺失时的主要区分依据。
+#: ``frequency`` 故意不在里面——它是模型最容易随口猜的（monthly/weekly/once 混着报），
+#: 拿它当冲突项会把同一条活动挡在 0.85 的高门槛外面。
+SCALAR_FIELDS = ("scenario", "reward_form")
 
 
 def _as_list(value: Any) -> list[str]:
@@ -206,6 +208,21 @@ def _scalar_compatible(left: str, right: str) -> bool:
     return left == right
 
 
+def _amount_compatible(left: str, right: str) -> bool:
+    """金额比较：空和 0 都算「没说」，只有两边都给了不同的值才算冲突。
+
+    库里没填的门槛存成 0，跟「确实没有门槛」是一个值；一条报道写了「满200」、
+    另一条没写，不该因此判成两条不同的活动。
+    """
+
+    def _given(value: str) -> bool:
+        return bool(value) and value not in {"0.00", "0", "0.0"}
+
+    if not _given(left) or not _given(right):
+        return True
+    return left == right
+
+
 def field_conflicts(row: Mapping[str, Any], other: Mapping[str, Any]) -> list[str]:
     """列出两条活动在「关键字段」上的冲突项；空列表表示兼容。
 
@@ -219,7 +236,7 @@ def field_conflicts(row: Mapping[str, Any], other: Mapping[str, Any]) -> list[st
         if not _set_compatible(_codes(row.get(name)), _codes(other.get(name))):
             conflicts.append(name)
     for name in AMOUNT_FIELDS:
-        if not _scalar_compatible(_amount(row.get(name)), _amount(other.get(name))):
+        if not _amount_compatible(_amount(row.get(name)), _amount(other.get(name))):
             conflicts.append(name)
     for name in SCALAR_FIELDS:
         if not _scalar_compatible(_scalar(row.get(name)), _scalar(other.get(name))):

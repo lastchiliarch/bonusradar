@@ -61,6 +61,27 @@ class SameActivityTest(unittest.TestCase):
         self.assertFalse(matched)
         self.assertIn("threshold_amount", conflicts)
 
+    def test_missing_amount_is_not_a_conflict(self) -> None:
+        """一条写了「满200」、另一条没写（库里存 0）→ 不该判成两条。"""
+
+        left = row(title="中国银行APP云网消费满200元得10元立减金", banks=["BOC"], threshold_amount=200)
+        right = row(
+            id=2,
+            title="中国银行APP云网消费达标得10元立减金",
+            banks=["BOC"],
+            threshold_amount=0,
+        )
+        matched, conflicts = same_activity(left, right)
+        self.assertTrue(matched, conflicts)
+
+    def test_frequency_guess_is_not_a_conflict(self) -> None:
+        """frequency 是模型随口猜的，不该把同一条活动挡在门外。"""
+
+        left = row(title="浦发银行66美食周二半价美食券（5折上限50元）", banks=["SPDB"], frequency="weekly")
+        right = row(id=2, title="浦发银行66生活周二半价美食券", banks=["SPDB"], frequency="monthly")
+        matched, conflicts = same_activity(left, right)
+        self.assertTrue(matched, conflicts)
+
     def test_scenario_conflict_with_low_similarity_is_a_different_activity(self) -> None:
         """「交行最红星期五（加油）」和「（超市）」：字段冲突 + 文案不像 → 不合并。"""
 
