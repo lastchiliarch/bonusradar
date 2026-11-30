@@ -147,7 +147,7 @@ if __name__ == "__main__":
   不在中间件解析 JSON-RPC body。
 - 以后要自建/IdP，换成 SDK 的 `TokenVerifier + AuthSettings` 即可，工具代码不动。
 
-## 4. 工具面（6 个）
+## 4. 工具面（7 个）
 
 活动相关只有一个录入工具；卡目录是「读枚举 / 搜索 / 新建 / 更新」四个动作：
 
@@ -157,6 +157,7 @@ activity_search(page=1, page_size=20, keyword=None, bank=None, network=None,
                 max_monthly_value=None, include_offline=False,
                 user_id=None, username=None) -> dict
 catalog_options() -> dict
+catalog_list(issuer_code: str | None = None, limit: int = 500) -> dict
 catalog_search(query: str, limit: int = 20) -> dict
 catalog_create(issuer: dict | None = None, product: dict | None = None, dry_run: bool = True) -> dict
 catalog_update(issuer: dict | None = None, product: dict | None = None, dry_run: bool = True) -> dict
@@ -168,6 +169,7 @@ activity_ingest(rows: list[dict], dry_run: bool = True, strict_catalog: bool = T
   **token 绑定用户时默认自动查该用户**（无需传参），显式查别人会被拒绝；
   支持 keyword / bank / network / card_type / scenario / 月化金额区间 / include_offline。
 - `catalog_options`：只读，返回卡组织、卡种、国家与 `levels_by_network` 联动表。
+- `catalog_list`：只读，返回完整发卡行/卡产品快照，供本地流水线在没有数据库连接时做匹配。
 - `catalog_search`：只读，按 code / 名称 / 别名搜发卡行与卡产品。
 - `catalog_create`：新建发卡行/卡产品；**code 已存在会报错，不覆盖**。
 - `catalog_update`：更新已有项，只改传入字段，其余保持原值；code 不存在会报错。
@@ -238,7 +240,7 @@ Pi 复核（可人工看一眼）→ activity_ingest(rows, dry_run=False)
 - 地区必须用 GB/T 2260；卡产品先 `catalog_search`，缺的用 `catalog_create` 创建；
 - 一次导入一批（10–50 条），失败行集中返回，避免逐条往返。
 
-### 本地流水线（微信读取 + LLM + 入库）
+### 本地流水线（微信读取 + LLM + 远端 MCP 入库）
 
 入口：`scripts/wechat_activity_ingest.py`。微信数据库只能在本地读，所以这一步**不放进 MCP**；
 MCP 只负责确定性的检索/校验/写入能力，本地脚本直接复用同一套 `activity_row` / `activity_ingest`。
@@ -264,6 +266,9 @@ python scripts/wechat_activity_ingest.py \
   `python scripts/migrate_issuer_country.py --dry-run` / `--commit`。
 - **读取**：复用 `~/.agents/skills/wechat-summary/scripts/wechat_reader.py`，只读、Keychain 取密钥；
   `--account` 默认取 skill `.env` 的 `WECHAT_ACCOUNT`。
+- **远端入库**：加 `--remote-url` + `--remote-token`（或 `ACTIVITY_MCP_URL` / `ACTIVITY_MCP_TOKEN`）后，
+  本地不再连 MySQL，而是通过 remote MCP 调 `catalog_list` / `catalog_create` /
+  `activity_ingest`；适合「本地 Mac 扫微信、网站服务器只存数据」的部署。
 - **模型**：`LLM_END_POINT` / `LLM_SECRET_KEY` / `LLM_MODEL`，优先参数，其次环境变量，
   最后读 skill `.env`；只发送群昵称、时间、正文与卡目录，不发送微信 ID/密钥。
 - **多个群**：每个群独立读取、独立分批（`--max-chars`）抽取，结果合并后一次性 dry-run/入库。

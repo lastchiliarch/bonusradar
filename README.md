@@ -144,4 +144,5 @@ LOG_DIR=./log                          # 只指定目录，文件名取 LOG_FILE
 .venv/bin/python scripts/wechat_activity_ingest.py --group "群名" --since 2026-11-21 --until 2026-11-28
 ```
 
-默认 dry-run，`--commit` 才写库；详见 `docs/admin-mcp-plan.md`。
+默认 dry-run，`--commit` 才写库；加 `--remote-url` / `--remote-token` 可让本地 Mac 调远端 MCP。
+定时任务：`python scripts/install_wechat_activity_agent.py --interval 7200`。详见 `docs/admin-mcp-plan.md`。

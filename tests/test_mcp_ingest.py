@@ -147,6 +147,16 @@ class McpIngestTest(unittest.TestCase):
         self.assertTrue(result["issuers"])
         self.assertTrue(result["products"])
 
+    def test_ingest_skips_duplicate_source_ref(self) -> None:
+        row = activity_row()
+        row["raw_json"] = {"source_ref": "wechat:群一:m1"}
+        first = self.ingest([row], dry_run=False)
+        self.assertEqual(1, first["imported"])
+        second = self.ingest([row], dry_run=False)
+        self.assertEqual(0, second["imported"])
+        self.assertEqual(1, len(second["duplicates"]))
+        self.assertEqual(1, self.h.repository.count_activity_rows())
+
     def test_catalog_options_expose_network_level_linkage(self) -> None:
         options = build_catalog_options(self.h.catalog_service)
         self.assertIn("unionpay", [item["code"] for item in options["networks"]])
@@ -243,6 +253,7 @@ class McpProtocolTest(unittest.TestCase):
                         {
                             "activity_search",
                             "catalog_options",
+                            "catalog_list",
                             "catalog_search",
                             "catalog_create",
                             "catalog_update",

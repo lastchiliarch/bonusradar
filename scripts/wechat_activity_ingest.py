@@ -81,6 +81,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--no-auto-cards", action="store_true", help="不自动创建缺失的卡目录")
     parser.add_argument("--output", help="把抽取结果/错误写到 JSON 文件")
     parser.add_argument("--ambiguous-log", default=os.getenv("WECHAT_AMBIGUOUS_LOG"))
+    parser.add_argument("--remote-url", default=os.getenv("ACTIVITY_MCP_URL"))
+    parser.add_argument("--remote-token", default=os.getenv("ACTIVITY_MCP_TOKEN"))
     return parser.parse_args(argv)
 
 
@@ -281,19 +283,29 @@ def _looks_like_code(value: str) -> bool:
 
 def plan_catalog(
     rows: list[dict[str, Any]],
-    repository: Any,
+    repository: Any = None,
     *,
+    issuers: list[Any] | None = None,
+    products: list[Any] | None = None,
     auto_create: bool = True,
+    require_id: bool = True,
 ) -> dict[str, Any]:
     """把 banks/product_ids 里的中文名对齐到目录；缺失的生成创建计划。
 
-    返回 {plan: {issuers, products}, errors, invalid}；会就地改写 rows。
+    本地模式传 repository；远程模式直接传 catalog_list 拿到的 issuers/products。
+    返回 {plan, errors, invalid, ambiguous}；会就地改写 rows。
     """
 
-    issuers = list(repository.list_issuers(include_inactive=True))
-    products = list(
-        repository.list_card_products(CardProductListQuery(page=1, page_size=500)).items
-    )
+    if issuers is None or products is None:
+        if repository is None:
+            raise ValueError("repository or issuers/products is required")
+        issuers = list(repository.list_issuers(include_inactive=True))
+        products = list(
+            repository.list_card_products(CardProductListQuery(page=1, page_size=500)).items
+        )
+    else:
+        issuers = list(issuers)
+        products = list(products)
     plan: dict[str, list[dict[str, Any]]] = {"issuers": [], "products": []}
     planned_issuers: dict[str, str] = {}
     planned_products: dict[tuple[str, str], str] = {}
@@ -302,7 +314,7 @@ def plan_catalog(
     ambiguous: list[dict[str, Any]] = []
 
     for row in rows:
-        row_errors = validate_activity_row(row)
+        row_errors = validate_activity_row(row, require_id=require_id)
         if row_errors:
             invalid.append({"title": row.get("title"), "errors": row_errors})
             continue
@@ -425,6 +437,97 @@ def existing_source_refs(repository: Any) -> set[str]:
     return refs
 
 
+def _remote_objects(catalog: dict[str, Any]) -> tuple[list[Any], list[Any]]:
+    from app.models import CardProduct, Issuer
+
+    now = None
+    issuers = [
+        Issuer(
+            code=item["code"],
+            name=item["name"],
+            country_code=item.get("country_code"),
+            is_active=1,
+            created_at=now,
+            updated_at=now,
+        )
+        for item in catalog.get("issuers", [])
+    ]
+    products = [
+        CardProduct(
+            code=item["code"],
+            display_name=item["display_name"],
+            issuer_code=item["issuer_code"],
+            country_code=item.get("country_code") or "CN",
+            network_code=item.get("network_code"),
+            level_code=item.get("level_code"),
+            type_code=item.get("type_code"),
+            is_active=1,
+            created_at=now,
+            updated_at=now,
+            alias=item.get("alias"),
+            issuer_name=item.get("issuer_name"),
+        )
+        for item in catalog.get("products", [])
+    ]
+    return issuers, products
+
+
+async def _remote_session(args: argparse.Namespace, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    import httpx2
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+
+    headers = {}
+    if args.remote_token:
+        headers["Authorization"] = f"Bearer {args.remote_token}"
+    timeout = httpx2.Timeout(30.0, read=300.0)
+    async with httpx2.AsyncClient(headers=headers, timeout=timeout) as http_client:
+        async with Client(streamable_http_client(args.remote_url, http_client=http_client)) as client:
+            async def call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+                result = await client.call_tool(name, arguments)
+                if result.content and result.content[0].type == "text":
+                    return json.loads(result.content[0].text)
+                return {}
+
+            catalog = await call("catalog_list", {})
+            issuers, products = _remote_objects(catalog)
+            planned = plan_catalog(
+                rows,
+                issuers=issuers,
+                products=products,
+                auto_create=not args.no_auto_cards,
+                require_id=False,
+            )
+            rows = [row for row in rows if not row.pop("_blocked", False)]
+
+            created: dict[str, Any] = {"issuers": [], "products": [], "errors": []}
+            if args.commit:
+                for issuer in planned["plan"]["issuers"]:
+                    result = await call("catalog_create", {"issuer": issuer, "dry_run": False})
+                    if result.get("ok"):
+                        created["issuers"].append(result.get("issuer"))
+                    else:
+                        created["errors"].append({"issuer": issuer, "error": result.get("error")})
+                for product in planned["plan"]["products"]:
+                    result = await call(
+                        "catalog_create", {"product": product, "dry_run": False}
+                    )
+                    if result.get("ok"):
+                        created["products"].append(result.get("product"))
+                    else:
+                        created["errors"].append({"product": product, "error": result.get("error")})
+
+            ingest = await call(
+                "activity_ingest",
+                {
+                    "rows": rows,
+                    "dry_run": not args.commit,
+                    "strict_catalog": bool(args.commit),
+                },
+            )
+            return {"planned": planned, "created": created, "ingest": ingest}
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     args = parse_args(argv)
@@ -449,12 +552,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"缺少模型配置：{', '.join(missing)}（可用 skill .env 或参数）", file=sys.stderr)
         return 2
 
-    backend = (os.getenv("DATABASE_BACKEND", "mysql") or "mysql").strip().lower()
-    repository = MemoryRepository() if backend == "memory" else create_mysql_repository_from_env()
-    activity_service = ActivityService(repository, catalog_repository=repository)
-    catalog_service = CardCatalogService(repository)
-    catalog = catalog_context(catalog_service)
-    known_refs = existing_source_refs(repository)
+    remote = bool(args.remote_url)
+    if remote:
+        if not args.remote_token:
+            print("远程模式需要 ACTIVITY_MCP_TOKEN / --remote-token", file=sys.stderr)
+            return 2
+        repository = None
+        activity_service = None
+        catalog_service = None
+        catalog = "（目录由远端 catalog_list 匹配；可写中文全名/简称）"
+        known_refs = set()
+    else:
+        backend = (os.getenv("DATABASE_BACKEND", "mysql") or "mysql").strip().lower()
+        repository = MemoryRepository() if backend == "memory" else create_mysql_repository_from_env()
+        activity_service = ActivityService(repository, catalog_repository=repository)
+        catalog_service = CardCatalogService(repository)
+        catalog = catalog_context(catalog_service)
+        known_refs = existing_source_refs(repository)
 
     report: dict[str, Any] = {"dry_run": not args.commit, "groups": [], "candidates": [], "duplicates": [], "errors": []}
     all_rows: list[dict[str, Any]] = []
@@ -499,84 +613,113 @@ def main(argv: list[str] | None = None) -> int:
                 report["candidates"].append({"group": group, "source_ref": source_ref, "title": row.get("title")})
         report["groups"].append(group_report)
 
-    # 先分配 id，校验和写入才能看到同一份数据；写入时 ingest 会沿用这些 id
-    existing_ids = [int(row["id"]) for row in repository.load_activity_rows()]
-    next_id = max(existing_ids, default=0) + 1
-    for row in all_rows:
-        if not row.get("id"):
-            row["id"] = next_id
-            next_id += 1
-        row.setdefault("group_id", str(row["id"]))
+    if remote:
+        import anyio
 
-    # 银行/卡名对齐；缺的生成创建计划（默认 dry-run 只预览）
-    planned = plan_catalog(all_rows, repository, auto_create=not args.no_auto_cards)
-    report["catalog_plan"] = planned["plan"]
-    report["invalid"] = planned["invalid"]
-    report["ambiguous"] = planned["ambiguous"]
-    report["errors"].extend(planned["errors"])
-    if planned["ambiguous"]:
-        log_path = Path(args.ambiguous_log) if args.ambiguous_log else ROOT / "log/ambiguous-catalog.jsonl"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a", encoding="utf-8") as handle:
-            for item in planned["ambiguous"]:
-                handle.write(json.dumps(item, ensure_ascii=False) + "\n")
-        report["ambiguous_log"] = str(log_path)
-    all_rows = [row for row in all_rows if not row.pop("_blocked", False)]
+        try:
+            remote_result = anyio.run(_remote_session, args, all_rows)
+        except Exception as error:  # noqa: BLE001
+            report["errors"].append({"stage": "remote", "error": str(error)})
+            report["catalog_plan"] = {"issuers": [], "products": []}
+            report["invalid"] = []
+            report["ambiguous"] = []
+            report["catalog_created"] = {"issuers": [], "products": [], "errors": []}
+            report["ingest"] = {"ok": False, "imported": 0, "rejected": [], "duplicates": []}
+        else:
+            planned = remote_result["planned"]
+            report["catalog_plan"] = planned["plan"]
+            report["invalid"] = planned["invalid"]
+            report["ambiguous"] = planned["ambiguous"]
+            report["errors"].extend(planned["errors"])
+            report["catalog_created"] = remote_result["created"]
+            report["ingest"] = remote_result["ingest"]
+            if planned["ambiguous"]:
+                log_path = Path(args.ambiguous_log) if args.ambiguous_log else ROOT / "log/ambiguous-catalog.jsonl"
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                with log_path.open("a", encoding="utf-8") as handle:
+                    for item in planned["ambiguous"]:
+                        handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+                report["ambiguous_log"] = str(log_path)
 
-    catalog_created: dict[str, list[dict[str, Any]]] = {"issuers": [], "products": [], "errors": []}
-    if args.commit and (planned["plan"]["issuers"] or planned["plan"]["products"]):
-        for issuer in planned["plan"]["issuers"]:
-            try:
-                saved = catalog_service.upsert_issuer(issuer)
-                catalog_created["issuers"].append({"code": saved.code, "name": saved.name})
-            except Exception as error:  # noqa: BLE001
-                catalog_created["errors"].append({"issuer": issuer, "error": str(error)})
-        for product in planned["plan"]["products"]:
-            try:
-                saved = catalog_service.upsert_card_product(product)
-                catalog_created["products"].append({"code": saved.code, "display_name": saved.display_name})
-            except Exception as error:  # noqa: BLE001
-                catalog_created["errors"].append({"product": product, "error": str(error)})
-    report["catalog_created"] = catalog_created
-    if catalog_created["errors"]:
-        report["errors"].extend(
-            {"stage": "catalog", **item} for item in catalog_created["errors"]
-        )
-
-    if all_rows:
-        result = ingest_activity_rows(
-            activity_service,
-            repository,
-            all_rows,
-            dry_run=not args.commit,
-            strict_catalog=bool(args.commit),
-        )
-        if not args.commit:
-            planned_codes = {
-                str(item["code"]).upper()
-                for item in planned["plan"]["products"]
-            }
-            planned_banks = {
-                str(item["code"]).upper()
-                for item in planned["plan"]["issuers"]
-            }
-            result["unknown_product_ids"] = [
-                code for code in result.get("unknown_product_ids", []) if code not in planned_codes
-            ]
-            result["unknown_issuers"] = [
-                code for code in result.get("unknown_issuers", []) if code not in planned_banks
-            ]
-        report["ingest"] = result
     else:
-        report["ingest"] = {
-            "ok": True,
-            "dry_run": not args.commit,
-            "imported": 0,
-            "rejected": [],
-            "assigned_ids": [],
-            "unknown_issuers": [],
-            "unknown_product_ids": [],
-        }
+        # 先分配 id，校验和写入才能看到同一份数据；写入时 ingest 会沿用这些 id
+        existing_ids = [int(row["id"]) for row in repository.load_activity_rows()]
+        next_id = max(existing_ids, default=0) + 1
+        for row in all_rows:
+            if not row.get("id"):
+                row["id"] = next_id
+                next_id += 1
+            row.setdefault("group_id", str(row["id"]))
+
+        # 银行/卡名对齐；缺的生成创建计划（默认 dry-run 只预览）
+        planned = plan_catalog(all_rows, repository, auto_create=not args.no_auto_cards)
+        report["catalog_plan"] = planned["plan"]
+        report["invalid"] = planned["invalid"]
+        report["ambiguous"] = planned["ambiguous"]
+        report["errors"].extend(planned["errors"])
+        if planned["ambiguous"]:
+            log_path = Path(args.ambiguous_log) if args.ambiguous_log else ROOT / "log/ambiguous-catalog.jsonl"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as handle:
+                for item in planned["ambiguous"]:
+                    handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+            report["ambiguous_log"] = str(log_path)
+        all_rows = [row for row in all_rows if not row.pop("_blocked", False)]
+
+        catalog_created: dict[str, list[dict[str, Any]]] = {"issuers": [], "products": [], "errors": []}
+        if args.commit and (planned["plan"]["issuers"] or planned["plan"]["products"]):
+            for issuer in planned["plan"]["issuers"]:
+                try:
+                    saved = catalog_service.upsert_issuer(issuer)
+                    catalog_created["issuers"].append({"code": saved.code, "name": saved.name})
+                except Exception as error:  # noqa: BLE001
+                    catalog_created["errors"].append({"issuer": issuer, "error": str(error)})
+            for product in planned["plan"]["products"]:
+                try:
+                    saved = catalog_service.upsert_card_product(product)
+                    catalog_created["products"].append({"code": saved.code, "display_name": saved.display_name})
+                except Exception as error:  # noqa: BLE001
+                    catalog_created["errors"].append({"product": product, "error": str(error)})
+        report["catalog_created"] = catalog_created
+        if catalog_created["errors"]:
+            report["errors"].extend(
+                {"stage": "catalog", **item} for item in catalog_created["errors"]
+            )
+
+        if all_rows:
+            result = ingest_activity_rows(
+                activity_service,
+                repository,
+                all_rows,
+                dry_run=not args.commit,
+                strict_catalog=bool(args.commit),
+            )
+            if not args.commit:
+                planned_codes = {
+                    str(item["code"]).upper()
+                    for item in planned["plan"]["products"]
+                }
+                planned_banks = {
+                    str(item["code"]).upper()
+                    for item in planned["plan"]["issuers"]
+                }
+                result["unknown_product_ids"] = [
+                    code for code in result.get("unknown_product_ids", []) if code not in planned_codes
+                ]
+                result["unknown_issuers"] = [
+                    code for code in result.get("unknown_issuers", []) if code not in planned_banks
+                ]
+            report["ingest"] = result
+        else:
+            report["ingest"] = {
+                "ok": True,
+                "dry_run": not args.commit,
+                "imported": 0,
+                "rejected": [],
+                "assigned_ids": [],
+                "unknown_issuers": [],
+                "unknown_product_ids": [],
+            }
 
     if args.output:
         Path(args.output).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

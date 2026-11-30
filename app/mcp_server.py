@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from typing import Any, Iterable, Mapping
 
@@ -134,11 +135,35 @@ def ingest_activity_rows(
         item.setdefault("group_id", str(item["id"]))
         prepared.append(item)
 
-    result = activity_service.import_activity_rows(prepared, dry_run=dry_run)
+    existing_refs = set()
+    for existing in repository.load_activity_rows():
+        raw = existing.get("raw_json")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError:
+                raw = {}
+        if isinstance(raw, dict) and raw.get("source_ref"):
+            existing_refs.add(str(raw["source_ref"]))
+
+    unique: list[dict[str, Any]] = []
+    duplicates: list[dict[str, Any]] = []
+    for row in prepared:
+        raw = row.get("raw_json") if isinstance(row.get("raw_json"), dict) else {}
+        source_ref = str(raw.get("source_ref") or "")
+        if source_ref and source_ref in existing_refs:
+            duplicates.append({"id": row.get("id"), "title": row.get("title"), "source_ref": source_ref})
+            continue
+        if source_ref:
+            existing_refs.add(source_ref)
+        unique.append(row)
+
+    result = activity_service.import_activity_rows(unique, dry_run=dry_run)
     return {
         "ok": not result.rejected,
         "dry_run": dry_run,
         "imported": result.imported,
+        "duplicates": duplicates,
         "rejected": [
             {
                 "id": item.payload.get("id"),
@@ -177,6 +202,26 @@ def build_catalog_options(catalog_service: CardCatalogService) -> dict[str, Any]
         "note": "network_code 与 level_code 必须成对：level_code 必须在 levels_by_network[network_code] 里；"
                 "只填 level 不填 network 会被拒绝。",
     }
+
+
+def list_catalog(
+    catalog_service: CardCatalogService,
+    *,
+    issuer_code: str | None = None,
+    limit: int = 500,
+) -> dict[str, Any]:
+    """返回完整卡目录快照，供本地流水线在没有数据库连接时做匹配。"""
+
+    limit = max(1, min(int(limit), 1000))
+    issuers = [
+        {"code": item.code, "name": item.name, "country_code": item.country_code}
+        for item in catalog_service.repository.list_issuers(include_inactive=True)
+        if not issuer_code or item.code.upper() == issuer_code.upper()
+    ]
+    products = catalog_service.list_card_products(
+        {"page": 1, "page_size": limit, "issuer_code": issuer_code}
+    )
+    return {"issuers": issuers, "products": products.get("items", []), "total_products": products.get("total", 0)}
 
 
 def search_catalog(
@@ -596,6 +641,13 @@ def create_mcp_server(
             user_id=user_id,
             username=username,
         )
+
+    @mcp.tool()
+    def catalog_list(issuer_code: str | None = None, limit: int = 500) -> dict:
+        """返回完整卡目录（发卡行 + 卡产品），供远程流水线做名称匹配。"""
+
+        require_scope("catalog:read")
+        return list_catalog(catalog_service, issuer_code=issuer_code, limit=limit)
 
     @mcp.tool()
     def catalog_search(query: str, limit: int = 20) -> dict:

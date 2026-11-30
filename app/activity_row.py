@@ -140,17 +140,20 @@ def _as_enum(value: Any, options: tuple[str, ...], default: str) -> str:
     return token
 
 
-def validate_activity_row(row: Mapping[str, Any]) -> list[str]:
+def validate_activity_row(row: Mapping[str, Any], *, require_id: bool = True) -> list[str]:
     """返回错误列表，空列表表示通过。供填充流程在入库前调用。"""
     errors: list[str] = []
     for name in REQUIRED_FIELDS:
+        if name == "id" and not require_id:
+            continue
         if row.get(name) in (None, ""):
             errors.append(f"{name}: 必填")
 
-    try:
-        int(row["id"])
-    except (KeyError, TypeError, ValueError):
-        errors.append("id: 必须是整数")
+    if require_id:
+        try:
+            int(row["id"])
+        except (KeyError, TypeError, ValueError):
+            errors.append("id: 必须是整数")
 
     for name in ("start_time", "end_time"):
         try:
