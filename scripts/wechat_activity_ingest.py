@@ -195,48 +195,50 @@ def read_messages_via_app(
 
     executable = _app_executable(args.reader_app)
     zone = ZoneInfo(args.timezone)
-    request: dict[str, Any] = {"group": group}
-    if latest is not None:
-        request["latest"] = int(latest)
 
-    if since and not until and latest is None:
-        start = datetime.fromisoformat(_iso_bound(since, args.timezone))
-        end = datetime.now(zone)
-        chunks: list[dict[str, Any]] = []
-        cursor = start
-        while cursor < end:
-            chunk_end = min(cursor + timedelta(seconds=APP_MAX_WINDOW_SECONDS), end)
-            chunks.append(
-                _call_reader_app(
-                    executable,
-                    {
-                        "group": group,
-                        "since": cursor.isoformat(timespec="seconds"),
-                        "until": chunk_end.isoformat(timespec="seconds"),
-                    },
-                )
+    # 只给条数：单次调用
+    if latest is not None and not since and not until:
+        data = _call_reader_app(executable, {"group": group, "latest": int(latest)})
+        messages = data.get("messages") or []
+        return {"group": data.get("group") or {"display_name": group}, "messages": messages, "count": len(messages)}
+
+    # 截至某刻往前 N 条：单次调用
+    if latest is not None and until and not since:
+        data = _call_reader_app(
+            executable, {"group": group, "until": _iso_bound(until, args.timezone, end=True), "latest": int(latest)}
+        )
+        messages = data.get("messages") or []
+        return {"group": data.get("group") or {"display_name": group}, "messages": messages, "count": len(messages)}
+
+    # 时间窗：app 单次上限 26h，这里按 ≤25h 切段再合并（回补 30 天也不会被拒）
+    start = datetime.fromisoformat(_iso_bound(since, args.timezone))
+    end = datetime.fromisoformat(_iso_bound(until, args.timezone, end=True)) if until else datetime.now(zone)
+    chunks: list[dict[str, Any]] = []
+    cursor = start
+    while cursor < end:
+        chunk_end = min(cursor + timedelta(seconds=APP_MAX_WINDOW_SECONDS), end)
+        chunks.append(
+            _call_reader_app(
+                executable,
+                {
+                    "group": group,
+                    "since": cursor.isoformat(timespec="seconds"),
+                    "until": chunk_end.isoformat(timespec="seconds"),
+                },
             )
-            cursor = chunk_end + timedelta(seconds=1)
-        seen: dict[tuple[int, int], dict[str, Any]] = {}
-        for chunk in chunks:
-            for message in chunk.get("messages") or []:
-                key = (int(message.get("timestamp") or 0), int(message.get("sort_seq") or 0))
-                seen.setdefault(key, message)
-        messages = [seen[key] for key in sorted(seen)]
-        return {
-            "group": (chunks[0].get("group") if chunks else {"display_name": group}) or {},
-            "messages": messages,
-            "count": len(messages),
-        }
-
-    if since:
-        request["since"] = _iso_bound(since, args.timezone)
-    if until:
-        request["until"] = _iso_bound(until, args.timezone, end=True)
-
-    data = _call_reader_app(executable, request)
-    messages = data.get("messages") or []
-    return {"group": data.get("group") or {"display_name": group}, "messages": messages, "count": len(messages)}
+        )
+        cursor = chunk_end + timedelta(seconds=1)
+    seen: dict[tuple[int, int], dict[str, Any]] = {}
+    for chunk in chunks:
+        for message in chunk.get("messages") or []:
+            key = (int(message.get("timestamp") or 0), int(message.get("sort_seq") or 0))
+            seen.setdefault(key, message)
+    messages = [seen[key] for key in sorted(seen)]
+    return {
+        "group": (chunks[0].get("group") if chunks else {"display_name": group}) or {},
+        "messages": messages,
+        "count": len(messages),
+    }
 
 
 def read_messages(

@@ -19,6 +19,7 @@ from .account_support import (
 from .activity_import import ImportResult, import_activity_rows as _import_activity_rows
 from .activity_public import to_public_activity
 from .activity_row import ActivityRowError
+from .activity_row import _as_list  # 同一个契约模块里的 JSON 列解析器
 from .email_validation import validate_email_address
 from .logging_config import get_logger, mask_email
 from .models import (
@@ -173,13 +174,19 @@ class ActivityService:
         return {"items": items, "total": total, "page": page, "page_size": page_size}
 
     def _issuer_names(self, rows) -> dict[str, str]:
+        """发卡行 code → 中文名。
+
+        注意 ``banks`` 是 MySQL JSON 列，驱动会把它返回成字符串 ``'["ABC"]'``；
+        直接遍历字符串会得到一个个字符，导致详情/列表页的发卡行名字永远是 null。
+        """
+
         if self.catalog_repository is None:
             return {}
         codes = {
-            str(bank).lower()
+            bank.lower()
             for row in rows
-            for bank in (row.get("banks") or [])
-            if bank and str(bank).upper() != "ALL"
+            for bank in _as_list(row.get("banks"), "ALL")
+            if bank and bank.upper() != "ALL"
         }
         names: dict[str, str] = {}
         for code in codes:
