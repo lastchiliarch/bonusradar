@@ -491,3 +491,56 @@ class OneMessageManyActivitiesTest(unittest.TestCase):
             dict(payload), group="群一", timezone_name="Asia/Shanghai", model="other-model"
         )
         self.assertEqual(left["raw_json"]["source_ref"], right["raw_json"]["source_ref"])
+
+
+class CardLevelTokenTest(unittest.TestCase):
+    """「Visa Infinite」「万事达世界之极」是卡等级，不该当成卡产品把整行丢掉。"""
+
+    def test_level_token_becomes_network_and_level(self) -> None:
+        from app.card_catalog_seed import seed_card_catalog
+        from app.memory_repository import MemoryRepository
+        from scripts import wechat_activity_ingest as pipeline
+
+        repo = MemoryRepository()
+        seed_card_catalog(repo)
+        rows = [
+            {
+                "id": 1,
+                "title": "Visa 卡免费领取一年旅行 eSIM",
+                "banks": ["ALL"],
+                "product_ids": ["Visa Infinite", "Visa Platinum"],
+                "networks": ["ALL"],
+                "countries": ["CN"],
+                "start_time": 1793462400,
+                "end_time": 1796313599,
+                "raw_json": {"source_group": "群一"},
+            }
+        ]
+        planned = pipeline.plan_catalog(rows, repo)
+        self.assertEqual([], planned["skipped"])
+        self.assertEqual(["ALL"], rows[0]["product_ids"])
+        self.assertEqual(["VISA"], rows[0]["networks"])
+        self.assertEqual(50, rows[0]["min_level_weight"])
+        self.assertTrue(any("card_level" in str(note.get("how", "")) for note in planned["notes"]))
+
+    def test_unknown_card_name_still_skips(self) -> None:
+        from app.card_catalog_seed import seed_card_catalog
+        from app.memory_repository import MemoryRepository
+        from scripts import wechat_activity_ingest as pipeline
+
+        repo = MemoryRepository()
+        seed_card_catalog(repo)
+        rows = [
+            {
+                "id": 1,
+                "title": "某个说不清的卡活动",
+                "banks": ["ALL"],
+                "product_ids": ["某种不存在的联名卡"],
+                "countries": ["CN"],
+                "start_time": 1793462400,
+                "end_time": 1796313599,
+                "raw_json": {"source_group": "群一"},
+            }
+        ]
+        planned = pipeline.plan_catalog(rows, repo)
+        self.assertEqual(1, len(planned["skipped"]))

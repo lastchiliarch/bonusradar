@@ -67,6 +67,52 @@ GENERIC_PRODUCT_TOKENS: frozenset[str] = frozenset(
 )
 
 
+#: 模型经常把「卡等级/卡组织名」当卡产品输出（Visa Infinite、万事达世界之极…）。
+#: 这些不是卡产品，应该转成 networks + min_level_weight，作品卡产品用 ALL。
+LEVEL_TOKENS: dict[str, tuple[str, str]] = {
+    # token（归一化后）: (network, level_code)
+    "visainfinite": ("visa", "infinite"),
+    "无限卡": ("visa", "infinite"),
+    "visasignature": ("visa", "signature"),
+    "御尊卡": ("visa", "signature"),
+    "visaplatinum": ("visa", "platinum"),
+    "白金卡": ("visa", "platinum"),
+    "worldelite": ("mastercard", "world_elite"),
+    "世界之极": ("mastercard", "world_elite"),
+    "万事达世界之极": ("mastercard", "world_elite"),
+    "worldmastercard": ("mastercard", "world"),
+    "万事达世界卡": ("mastercard", "world"),
+    "mastercardworld": ("mastercard", "world"),
+}
+
+#: level_code → 权重（与 level_for_weight 的分档一致）
+LEVEL_WEIGHTS: dict[str, int] = {
+    "infinite": 50,
+    "world_elite": 50,
+    "centurion": 50,
+    "signature": 40,
+    "world": 40,
+    "diamond": 40,
+    "platinum": 30,
+    "gold": 20,
+    "classic": 0,
+    "standard": 0,
+    "green": 0,
+}
+
+
+def level_from_token(name: str) -> tuple[str, str] | None:
+    """把「Visa Infinite / 万事达世界之极」这类 token 解析成 (network, level_code)。"""
+
+    token = normalize_name(str(name or ""))
+    if not token:
+        return None
+    if token in LEVEL_TOKENS:
+        return LEVEL_TOKENS[token]
+    compact = token.replace(" ", "")
+    return LEVEL_TOKENS.get(compact)
+
+
 def is_generic_product(name: str) -> bool:
     """「信用卡」「借记卡」这种不是卡产品，应该按 ALL 处理。"""
 
@@ -117,6 +163,52 @@ GENERIC_PRODUCT_TOKENS: frozenset[str] = frozenset(
         "全部卡", "不限卡", "通用", "任意", "所有",
     }
 )
+
+
+#: 模型经常把「卡等级/卡组织名」当卡产品输出（Visa Infinite、万事达世界之极…）。
+#: 这些不是卡产品，应该转成 networks + min_level_weight，作品卡产品用 ALL。
+LEVEL_TOKENS: dict[str, tuple[str, str]] = {
+    # token（归一化后）: (network, level_code)
+    "visainfinite": ("visa", "infinite"),
+    "无限卡": ("visa", "infinite"),
+    "visasignature": ("visa", "signature"),
+    "御尊卡": ("visa", "signature"),
+    "visaplatinum": ("visa", "platinum"),
+    "白金卡": ("visa", "platinum"),
+    "worldelite": ("mastercard", "world_elite"),
+    "世界之极": ("mastercard", "world_elite"),
+    "万事达世界之极": ("mastercard", "world_elite"),
+    "worldmastercard": ("mastercard", "world"),
+    "万事达世界卡": ("mastercard", "world"),
+    "mastercardworld": ("mastercard", "world"),
+}
+
+#: level_code → 权重（与 level_for_weight 的分档一致）
+LEVEL_WEIGHTS: dict[str, int] = {
+    "infinite": 50,
+    "world_elite": 50,
+    "centurion": 50,
+    "signature": 40,
+    "world": 40,
+    "diamond": 40,
+    "platinum": 30,
+    "gold": 20,
+    "classic": 0,
+    "standard": 0,
+    "green": 0,
+}
+
+
+def level_from_token(name: str) -> tuple[str, str] | None:
+    """把「Visa Infinite / 万事达世界之极」这类 token 解析成 (network, level_code)。"""
+
+    token = normalize_name(str(name or ""))
+    if not token:
+        return None
+    if token in LEVEL_TOKENS:
+        return LEVEL_TOKENS[token]
+    compact = token.replace(" ", "")
+    return LEVEL_TOKENS.get(compact)
 
 
 def is_generic_product(name: str) -> bool:

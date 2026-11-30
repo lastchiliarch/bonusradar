@@ -38,8 +38,10 @@ from app.activity_row import validate_activity_row  # noqa: E402
 from app.catalog_resolver import (  # noqa: E402
     auto_issuer_code,
     auto_product_code,
+    LEVEL_WEIGHTS,
     is_generic_product,
     level_for_weight,
+    level_from_token,
     match_product,
     normalize_name,
     resolve_bank,
@@ -642,6 +644,26 @@ def normalize_candidate(
     return row
 
 
+def _as_token_list(value: Any) -> list[str]:
+    """JSON 列可能是 str/list，统一成字符串列表。"""
+
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                return [str(item) for item in json.loads(text)]
+            except json.JSONDecodeError:
+                return [text]
+        return [text]
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value]
+    return [str(value)]
+
+
 def _dedupe(values: list[str]) -> list[str]:
     return list(dict.fromkeys(value for value in values if value))
 
@@ -824,6 +846,27 @@ def plan_catalog(
             token = str(token).strip()
             if not token or token.upper() == "ALL" or is_generic_product(token):
                 # 「信用卡/借记卡」这类不是具体卡，按不限卡处理，别自动建幽灵卡
+                resolved_products.append("ALL")
+                continue
+            level_match = level_from_token(token)
+            if level_match is not None:
+                # 「Visa Infinite / 万事达世界之极」是卡等级，不是卡产品：转成
+                # networks + min_level_weight，卡片条件退化成 ALL，否则整行会被跳过
+                network, level_code = level_match
+                networks = [str(item).upper() for item in _as_token_list(row.get("networks"))]
+                if not networks or networks == ["ALL"]:
+                    row["networks"] = [network.upper()]
+                current_level = int(row.get("min_level_weight") or 0)
+                row["min_level_weight"] = max(current_level, LEVEL_WEIGHTS.get(level_code, 0))
+                notes.append(
+                    {
+                        "title": row.get("title"),
+                        "field": "product_ids",
+                        "value": token,
+                        "normalized": "ALL",
+                        "how": f"card_level:{network}:{level_code}",
+                    }
+                )
                 resolved_products.append("ALL")
                 continue
             matched = match_product(token, products, issuer_codes=bank_codes)
