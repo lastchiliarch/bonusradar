@@ -14,6 +14,7 @@ class FakeCursor:
     change_re = re.compile(
         r"ALTER TABLE `(?P<table>[a-z_]+)` CHANGE COLUMN `(?P<old>[a-z_]+)` `(?P<new>[a-z_]+)`"
     )
+    drop_table_re = re.compile(r"DROP TABLE IF EXISTS `(?P<table>[a-z_]+)`")
 
     def __init__(self, tables: dict[str, list[str]]) -> None:
         self.tables = tables
@@ -23,11 +24,21 @@ class FakeCursor:
     def execute(self, sql: str, params: tuple | list = ()) -> None:
         normalized = " ".join(sql.split())
         self.executed.append(normalized)
+        if "FROM information_schema.KEY_COLUMN_USAGE" in normalized:
+            self._result = []
+            return
+        if "IS_NULLABLE FROM information_schema.COLUMNS" in normalized:
+            table, column = str(params[0]), str(params[1])
+            self._result = [("YES",)] if column in self.tables.get(table, []) else []
+            return
         if "FROM information_schema.COLUMNS" in normalized:
             table = str(params[0])
             self._result = [(column,) for column in self.tables.get(table, [])]
             return
         self._result = []
+        if match := self.drop_table_re.search(normalized):
+            self.tables.pop(match["table"], None)
+            return
         if match := self.add_re.search(normalized):
             self.tables.setdefault(match["table"], []).append(match["column"])
             return
@@ -44,6 +55,9 @@ class FakeCursor:
 
     def fetchall(self) -> list[tuple[str]]:
         return self._result
+
+    def fetchone(self) -> tuple[str] | None:
+        return self._result[0] if self._result else None
 
     def close(self) -> None:
         pass
@@ -67,7 +81,7 @@ class SchemaMigrationTest(unittest.TestCase):
             {
                 "card_products": ["code", "display_name", "issuer_code", "country_code", "network_code", "level_code", "type_code"],
                 "user_cards": ["id", "user_id", "product_code", "user_label", "is_primary", "opened_at"],
-                "users": ["id", "user_uid", "username"],
+                "users": ["id", "user_uid", "username", "password_hash"],
                 "card_requests": ["id", "user_id", "input_text", "note", "status"],
             }
         )
@@ -88,7 +102,7 @@ class SchemaMigrationTest(unittest.TestCase):
         tables = {
             "card_products": ["code", "display_name", "alias", "issuer_code", "country_code"],
             "user_cards": ["id", "user_id", "product_code", "nickname", "issue_region"],
-            "users": ["id", "user_uid", "province_code", "city_code"],
+            "users": ["id", "user_uid", "username", "password_hash", "email", "province_code", "city_code"],
             "activity": [
                 "id",
                 "audience",
@@ -109,7 +123,7 @@ class SchemaMigrationTest(unittest.TestCase):
         tables = {
             "card_products": ["code", "display_name", "alias", "country_code"],
             "user_cards": ["id", "user_id", "product_code", "nickname", "user_label", "issue_region"],
-            "users": ["id", "user_uid", "province_code", "city_code"],
+            "users": ["id", "user_uid", "username", "password_hash", "email", "province_code", "city_code"],
             "card_requests": ["id", "user_id", "input_text", "nickname"],
         }
         connection = FakeConnection(tables)

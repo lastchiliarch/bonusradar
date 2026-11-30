@@ -1,0 +1,17 @@
+[Unit]
+Description=Bonusradar activity push dispatcher
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/bonusradar
+Environment=PYTHONUNBUFFERED=1
+# 每 300 秒把「已上线还没推给命中用户」的活动推掉（activity_index_push_dispatches 幂等）
+ExecStart=/opt/bonusradar/.venv/bin/python -m app.main dispatch-pushes --loop 300
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

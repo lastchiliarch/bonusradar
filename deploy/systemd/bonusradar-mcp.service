@@ -1,0 +1,20 @@
+[Unit]
+Description=Bonusradar admin MCP (streamable HTTP)
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/bonusradar
+Environment=PYTHONUNBUFFERED=1
+# MCP transport security 白名单：公网域名 + 本机（ssh 隧道调试用）
+Environment=MCP_ALLOWED_HOSTS=ops.bonusradars.com,127.0.0.1:8765,127.0.0.1
+ExecStart=/opt/bonusradar/.venv/bin/python -m app.mcp_server \
+    --transport http --host 127.0.0.1 --port 8765 \
+    --tokens-file /opt/bonusradar/config/mcp_tokens.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

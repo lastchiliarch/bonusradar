@@ -34,6 +34,7 @@ from .models import (
 from .mysql_schema import (
     MYSQL_COLUMN_DROPS,
     MYSQL_COLUMN_MIGRATIONS,
+    MYSQL_COLUMN_NULLABLE,
     MYSQL_COLUMN_RENAMES,
     MYSQL_SCHEMA_SQL,
     MYSQL_TABLE_DROPS,
@@ -202,9 +203,61 @@ class MySQLRepository(
                 columns[table] = {str(row[0]).lower() for row in cursor.fetchall()}
             return columns[table]
 
+        # 先清掉已下线功能的残留表：老表之间互相有外键（如 activity_recall_keys →
+        # wool_activities），删表顺序不可控，这里临时关掉外键检查。
+        if MYSQL_TABLE_DROPS:
+            cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+            try:
+                for table in MYSQL_TABLE_DROPS:
+                    cursor.execute(f"DROP TABLE IF EXISTS `{table}`")
+            finally:
+                cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
+
+        # user_cards 老结构（card_code / normalization_* 那批）里存的是旧卡目录的 code
+        # 和中文卡名，新目录里根本不存在，留着「我的卡」会查到幽灵卡。
+        # 判断依据是老的 card_code 列还在 → 一次性清空（部署前有 mysqldump 备份）。
+        if "card_code" in table_columns("user_cards"):
+            cursor.execute("DELETE FROM `user_cards`")
+
+        def drop_foreign_keys(table: str, column: str) -> None:
+            """改列类型前，先把挂在这列上的外键摘掉（老库有 fk 指向 users.id）。"""
+
+            cursor.execute(
+                "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s "
+                "AND REFERENCED_TABLE_NAME IS NOT NULL",
+                (table, column),
+            )
+            for (name,) in cursor.fetchall():
+                cursor.execute(f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`")
+
         def drop(table: str, column: str) -> None:
             cursor.execute(f"ALTER TABLE `{table}` DROP COLUMN `{column}`")
             columns[table].discard(column)
+
+        # 老库是魔法链接时代：users 没有 username / password_hash。
+        # 补列并回填「不可登录」的占位值（verify_password 对空串返回 False），
+        # 老用户想继续用就重新注册或走改密流程，而不是让整站起不来。
+        user_columns = table_columns("users")
+        if "username" not in user_columns:
+            cursor.execute(
+                "ALTER TABLE `users` ADD COLUMN `username` VARCHAR(64) DEFAULT NULL AFTER `user_uid`"
+            )
+            user_columns.add("username")
+        if "password_hash" not in user_columns:
+            cursor.execute(
+                "ALTER TABLE `users` ADD COLUMN `password_hash` VARCHAR(255) DEFAULT NULL AFTER `username`"
+            )
+            user_columns.add("password_hash")
+        cursor.execute(
+            "UPDATE `users` SET `username` = CONCAT('legacy_', `user_uid`) "
+            "WHERE `username` IS NULL OR `username` = ''"
+        )
+        cursor.execute("UPDATE `users` SET `password_hash` = '' WHERE `password_hash` IS NULL")
+
+        # 老状态流水存的是数字 user_id，改名成 user_uid 后旧行没有意义，清掉
+        if "user_id" in table_columns("account_status_logs"):
+            cursor.execute("DELETE FROM `account_status_logs`")
 
         for table, legacy_column, current_column in MYSQL_COLUMN_RENAMES:
             existing = table_columns(table)
@@ -213,6 +266,7 @@ class MySQLRepository(
                     drop(table, legacy_column)
                 continue
             if legacy_column in existing:
+                drop_foreign_keys(table, legacy_column)
                 cursor.execute(
                     f"ALTER TABLE `{table}` CHANGE COLUMN `{legacy_column}` "
                     f"`{current_column}` VARCHAR(64) DEFAULT NULL"
@@ -225,13 +279,25 @@ class MySQLRepository(
                 cursor.execute(ddl)
                 columns[table].add(column)
 
+        for table, column, ddl in MYSQL_COLUMN_NULLABLE:
+            cursor.execute(
+                "SELECT IS_NULLABLE FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND COLUMN_NAME = %s",
+                (table, column),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                continue
+            wants_nullable = "DEFAULT NULL" in ddl
+            currently_nullable = str(row[0]).upper() == "YES"
+            if wants_nullable == currently_nullable:
+                continue
+            cursor.execute(ddl)
+
         for table, column in MYSQL_COLUMN_DROPS:
             if column in table_columns(table):
                 drop(table, column)
 
-        # 已整体移除的功能表（领奖提醒）：老库里的残留表直接清掉
-        for table in MYSQL_TABLE_DROPS:
-            cursor.execute(f"DROP TABLE IF EXISTS `{table}`")
 
     # ------------------------------------------------------------------
     # activities
