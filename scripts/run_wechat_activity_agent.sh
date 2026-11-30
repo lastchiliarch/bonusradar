@@ -39,7 +39,9 @@ if [ "${#args[@]}" -eq 0 ]; then
 fi
 
 args+=(--latest "${WECHAT_ACTIVITY_LATEST:-300}" --commit
+       --context-messages "${WECHAT_ACTIVITY_CONTEXT_MESSAGES:-10}"
        --remote-url "$ACTIVITY_MCP_URL" --remote-token "$ACTIVITY_MCP_TOKEN")
 [ -n "${WECHAT_ACTIVITY_AMBIGUOUS_LOG:-}" ] && args+=(--ambiguous-log "$WECHAT_ACTIVITY_AMBIGUOUS_LOG")
+[ -n "${WECHAT_ACTIVITY_STATE:-}" ] && args+=(--state-file "$WECHAT_ACTIVITY_STATE")
 
 exec .venv/bin/python scripts/wechat_activity_ingest.py "${args[@]}"

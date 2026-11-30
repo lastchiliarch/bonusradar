@@ -85,6 +85,7 @@ class WechatActivityPipelineTest(unittest.TestCase):
                     "--llm-model", "test-model",
                     "--llm-key", "test-key",
                     "--skill-env", "/nonexistent",
+                    "--no-watermark",
                     "--output", str(self.output),
                     "--ambiguous-log", str(Path(self.tmp.name) / "ambiguous.jsonl"),
                     *extra,

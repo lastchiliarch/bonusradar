@@ -81,6 +81,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--no-auto-cards", action="store_true", help="不自动创建缺失的卡目录")
     parser.add_argument("--output", help="把抽取结果/错误写到 JSON 文件")
     parser.add_argument("--ambiguous-log", default=os.getenv("WECHAT_AMBIGUOUS_LOG"))
+    parser.add_argument("--state-file", default=os.getenv("WECHAT_ACTIVITY_STATE", "state/wechat_activity_watermark.json"))
+    parser.add_argument("--no-watermark", action="store_true", help="不使用水位，每次按 since/latest 拉取")
+    parser.add_argument("--context-messages", type=int, default=10, help="回扫多少条历史消息作为上下文")
     parser.add_argument("--remote-url", default=os.getenv("ACTIVITY_MCP_URL"))
     parser.add_argument("--remote-token", default=os.getenv("ACTIVITY_MCP_TOKEN"))
     return parser.parse_args(argv)
@@ -100,21 +103,129 @@ def read_env_file(path: str | Path) -> dict[str, str]:
     return values
 
 
-def read_group_messages(args: argparse.Namespace, group: str) -> dict[str, Any]:
+def read_messages(
+    args: argparse.Namespace,
+    group: str,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    latest: int | None = None,
+) -> dict[str, Any]:
     cmd = [args.reader_python, args.reader]
     if args.account:
         cmd += ["--account", args.account]
     cmd += ["--timezone", args.timezone, "messages", group]
-    if args.since:
-        cmd += ["--since", args.since]
-    if args.until:
-        cmd += ["--until", args.until]
-    if not args.since and not args.until:
-        cmd += ["--latest", str(args.latest or 200)]
+    if since:
+        cmd += ["--since", since]
+    if until:
+        cmd += ["--until", until]
+    if latest is not None and not since and not until:
+        cmd += ["--latest", str(latest)]
+    elif latest is not None and until:
+        cmd += ["--latest", str(latest)]
     completed = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     if completed.returncode != 0:
         raise RuntimeError((completed.stderr or completed.stdout or "reader failed").strip()[:500])
     return json.loads(completed.stdout)
+
+
+def read_group_messages(args: argparse.Namespace, group: str) -> dict[str, Any]:
+    return read_messages(
+        args,
+        group,
+        since=args.since,
+        until=args.until,
+        latest=(args.latest or 200) if not args.since and not args.until else args.latest,
+    )
+
+
+def _identity(message: dict[str, Any]) -> tuple[int, int, str]:
+    return (
+        int(message.get("timestamp") or 0),
+        int(message.get("sort_seq") or 0),
+        str(message.get("server_id") or ""),
+    )
+
+
+def _watermark_identity(watermark: dict[str, Any]) -> tuple[int, int, str]:
+    return (
+        int(watermark.get("last_timestamp") or watermark.get("timestamp") or 0),
+        int(watermark.get("last_sort_seq") or watermark.get("sort_seq") or 0),
+        str(watermark.get("last_server_id") or watermark.get("server_id") or ""),
+    )
+
+
+def _iso_from_ts(timestamp: int, timezone_name: str) -> str:
+    from zoneinfo import ZoneInfo
+
+    return datetime.fromtimestamp(int(timestamp), ZoneInfo(timezone_name)).isoformat(timespec="seconds")
+
+
+def load_watermark(path: str | None) -> dict[str, Any]:
+    if not path:
+        return {"groups": {}}
+    target = Path(path)
+    if not target.exists():
+        return {"groups": {}}
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"groups": {}}
+    if not isinstance(payload, dict) or not isinstance(payload.get("groups"), dict):
+        return {"groups": {}}
+    return payload
+
+
+def save_watermark(path: str | None, state: dict[str, Any]) -> None:
+    if not path:
+        return
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(target)
+
+
+def _dedupe_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen = set()
+    result = []
+    for message in messages:
+        key = (str(message.get("server_id") or ""), int(message.get("sort_seq") or 0))
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(message)
+    result.sort(key=_identity)
+    return result
+
+
+def prepare_group(
+    args: argparse.Namespace,
+    group: str,
+    watermark: dict[str, Any] | None,
+    *,
+    use_watermark: bool,
+) -> dict[str, Any]:
+    if not use_watermark:
+        payload = read_group_messages(args, group)
+        messages = payload.get("messages") or []
+        return {"group": group, "messages": messages, "new": messages, "last": messages[-1] if messages else None}
+
+    if watermark:
+        since = _iso_from_ts(int(watermark["last_timestamp"]), args.timezone)
+        raw_new = read_messages(args, group, since=since).get("messages") or []
+        new = [item for item in raw_new if _identity(item) > _watermark_identity(watermark)]
+        if not new:
+            return {"group": group, "messages": [], "new": [], "last": None}
+        until = _iso_from_ts(int(watermark["last_timestamp"]), args.timezone)
+        context = read_messages(
+            args, group, until=until, latest=max(1, int(args.context_messages))
+        ).get("messages") or []
+        messages = _dedupe_messages([*context, *new])
+        return {"group": group, "messages": messages, "new": new, "last": new[-1]}
+
+    messages = read_messages(args, group, latest=args.latest or 200).get("messages") or []
+    return {"group": group, "messages": messages, "new": messages, "last": messages[-1] if messages else None}
 
 
 def message_lines(messages: list[dict[str, Any]]) -> list[tuple[int, str]]:
@@ -572,22 +683,51 @@ def main(argv: list[str] | None = None) -> int:
 
     report: dict[str, Any] = {"dry_run": not args.commit, "groups": [], "candidates": [], "duplicates": [], "errors": []}
     all_rows: list[dict[str, Any]] = []
+    use_watermark = not args.no_watermark and not args.since and not args.until
+    state = load_watermark(args.state_file) if use_watermark else {"groups": {}}
+    group_reports: list[dict[str, Any]] = []
+    group_work: list[dict[str, Any]] = []
 
     for group in args.group:
-        group_report: dict[str, Any] = {"group": group, "messages": 0, "candidates": 0, "chunks": 0}
+        group_report: dict[str, Any] = {"group": group, "messages": 0, "new_messages": 0, "candidates": 0, "chunks": 0}
         try:
-            payload = read_group_messages(args, group)
-            messages = payload.get("messages") or []
-            group_report["messages"] = len(messages)
-            lines = message_lines(messages)
-            group_report["chunks"] = len(chunk_lines(lines, args.max_chars)) if lines else 0
+            work = prepare_group(
+                args,
+                group,
+                state["groups"].get(group) if use_watermark else None,
+                use_watermark=use_watermark,
+            )
+            work["report"] = group_report
+            group_report["messages"] = len(work["messages"])
+            group_report["new_messages"] = len(work["new"])
+            if use_watermark and not work["new"]:
+                group_reports.append(group_report)
+                continue
+            if not work["messages"]:
+                group_reports.append(group_report)
+                continue
+            lines = message_lines(work["messages"])
+            group_report["chunks"] = len(chunk_lines(lines, args.max_chars))
         except Exception as error:  # noqa: BLE001 - 单个群失败不阻塞其它群
             group_report["error"] = str(error)
-            report["groups"].append(group_report)
+            group_reports.append(group_report)
             report["errors"].append({"group": group, "stage": "read", "error": str(error)})
             continue
+        group_work.append(work)
+        group_reports.append(group_report)
 
-        for chunk in chunk_lines(lines, args.max_chars):
+    report["groups"] = group_reports
+    if not group_work:
+        report["skipped"] = "no_new_messages"
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        if args.output:
+            Path(args.output).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return 0
+
+    for work in group_work:
+        group = work["group"]
+        group_report = work["report"]
+        for chunk in chunk_lines(message_lines(work["messages"]), args.max_chars):
             if not chunk:
                 continue
             try:
@@ -611,7 +751,6 @@ def main(argv: list[str] | None = None) -> int:
                 known_refs.add(source_ref)
                 all_rows.append(row)
                 report["candidates"].append({"group": group, "source_ref": source_ref, "title": row.get("title")})
-        report["groups"].append(group_report)
 
     if remote:
         import anyio
@@ -720,6 +859,24 @@ def main(argv: list[str] | None = None) -> int:
                 "unknown_issuers": [],
                 "unknown_product_ids": [],
             }
+
+    if (
+        use_watermark
+        and args.commit
+        and not report["errors"]
+        and not report["invalid"]
+        and not report["ambiguous"]
+        and report["ingest"].get("ok")
+    ):
+        for work in group_work:
+            last = work.get("last")
+            if last:
+                state["groups"][work["group"]] = {
+                    "last_timestamp": int(last.get("timestamp") or 0),
+                    "last_sort_seq": int(last.get("sort_seq") or 0),
+                    "last_server_id": str(last.get("server_id") or ""),
+                }
+        save_watermark(args.state_file, state)
 
     if args.output:
         Path(args.output).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

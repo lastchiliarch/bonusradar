@@ -25,3 +25,4 @@ backups/
 # MCP 管理员 token（人工维护，勿提交）
 config/mcp_tokens.json
 config/wechat_activity_agent.env
+state/
