@@ -334,7 +334,7 @@ class MySQLRepository(
             f"""
             SELECT * FROM activity
             WHERE {where_sql}
-            ORDER BY end_time ASC, id DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT %s OFFSET %s
             """,
             [*values, max(1, int(limit)), max(0, int(offset))],

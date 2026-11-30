@@ -158,6 +158,10 @@ def _iso_bound(value: str, timezone_name: str, *, end: bool = False) -> str:
 
 #: app 侧单次窗口上限（26 小时），这里留一小时余量切段
 APP_MAX_WINDOW_SECONDS = 25 * 3600
+#: 单次读库超时。卡在 TCC 授权弹窗上时 app 会一直不返回，别让 3 个群各耗 3 分钟
+APP_READ_TIMEOUT_SECONDS = 60
+#: 开跑前的探活：连着读完 N 条就说明授权没问题
+APP_PROBE_TIMEOUT_SECONDS = 20
 
 
 def _call_reader_app(executable: Path, request: dict[str, Any]) -> dict[str, Any]:
@@ -166,7 +170,7 @@ def _call_reader_app(executable: Path, request: dict[str, Any]) -> dict[str, Any
         input=json.dumps(request, ensure_ascii=False),
         capture_output=True,
         text=True,
-        timeout=180,
+        timeout=APP_READ_TIMEOUT_SECONDS,
     )
     try:
         payload = json.loads(completed.stdout or "{}")
@@ -240,6 +244,32 @@ def read_messages_via_app(
         "messages": messages,
         "count": len(messages),
     }
+
+
+def probe_reader_app(app_path: str, group: str) -> None:
+    """开跑前先读一条：TCC 没授权时 app 会卡在弹窗上，这里 20s 就暴露出来。"""
+
+    executable = _app_executable(app_path)
+    try:
+        completed = subprocess.run(
+            [str(executable)],
+            input=json.dumps({"group": group, "latest": 1}, ensure_ascii=False),
+            capture_output=True,
+            text=True,
+            timeout=APP_PROBE_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            f"读微信 app 超过 {APP_PROBE_TIMEOUT_SECONDS}s 无响应，通常是等待「访问其他 App 的数据」授权："
+            "去 系统设置 → 隐私与安全性 → 完全磁盘访问权限 允许 BonusRadarWeChatReader.app，"
+            "并允许 python3.14（它是 app 的上级进程）；或直接手动运行一次 app 批准授权"
+        ) from None
+    try:
+        payload = json.loads(completed.stdout or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+    if not payload.get("ok"):
+        raise RuntimeError(f"读微信 app 预检失败：{payload.get('error') or completed.stderr.strip()[:200]}")
 
 
 def read_messages(
@@ -1015,6 +1045,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.reader_app:
         try:
             _app_executable(args.reader_app)
+        except RuntimeError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+    if args.reader_app and args.group:
+        try:
+            probe_reader_app(args.reader_app, args.group[0])
         except RuntimeError as error:
             print(str(error), file=sys.stderr)
             return 2

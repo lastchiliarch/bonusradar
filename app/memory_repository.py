@@ -104,7 +104,8 @@ class MemoryRepository(
         if network:
             token = network.strip().upper()
             rows = [row for row in rows if token in {str(v).upper() for v in row.get("networks") or []}]
-        rows.sort(key=lambda row: (int(row.get("end_time") or 0), -int(row.get("id") or 0)))
+        # 与 MySQL 保持一致：按录入时间倒序（新的在前）
+        rows.sort(key=lambda row: (str(row.get("created_at") or ""), int(row.get("id") or 0)), reverse=True)
         total = len(rows)
         start = max(0, int(offset))
         return rows[start : start + max(1, int(limit))], total

@@ -496,6 +496,8 @@ def search_activities(
             continue
         normalized.append(item)
     by_id = {item["id"]: item for item in normalized}
+    # 录入时间倒序用的索引：coerce_activity_row 不带 created_at，从原始行取
+    created_at_by_id = {int(row["id"]): str(row.get("created_at") or "") for row in rows}
 
     if not user_id and not username:
         filtered = [
@@ -512,7 +514,11 @@ def search_activities(
                 max_monthly_value=max_monthly_value,
             )
         ]
-        filtered.sort(key=lambda item: (-float(item["monthly_value"] or 0), int(item["id"])))
+        # 默认按录入时间倒序（新的在前）；同一时间的按 id 倒序保证分页稳定
+        filtered.sort(
+            key=lambda item: (created_at_by_id.get(int(item["id"]), ""), int(item["id"])),
+            reverse=True,
+        )
         start = (page - 1) * page_size
         return {
             "mode": "all",
