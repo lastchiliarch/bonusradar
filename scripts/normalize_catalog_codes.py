@@ -133,6 +133,20 @@ def main(argv: list[str] | None = None) -> int:
         )
     generic_codes = {p["code"].upper() for p in generic_products}
 
+    # 卡产品 code 里带着旧 issuer 前缀（bank_59050e73_auto_xxx）：跟着一起改
+    product_code_map: dict[str, str] = {}
+    for product in products:
+        code = product["code"]
+        issuer = str(product["issuer_code"] or "").lower()
+        new_issuer = issuer_map.get(issuer)
+        if not new_issuer or new_issuer == issuer:
+            continue
+        if code.lower().startswith(f"{issuer}_"):
+            # 活动里存的是大写 code，这里统一大写避免再出现大小写混写
+            renamed = (new_issuer + code[len(issuer):]).upper()
+            product_code_map[code.upper()] = renamed
+            plans.append({"kind": "product-rename", "old": code, "new": renamed})
+
     # 活动侧改写：banks 改名 / product_ids 去幽灵卡
     activity_updates: list[dict[str, Any]] = []
     for activity in activities:
@@ -143,8 +157,11 @@ def main(argv: list[str] | None = None) -> int:
             if dropped.upper() in {token.upper() for token in new_banks}:
                 new_banks = [token for token in new_banks if token.upper() != dropped.upper()] or ["ALL"]
                 banks_changed = True
-        kept_products = [token for token in products_of_activity if token.upper() not in generic_codes]
-        products_changed = len(kept_products) != len(products_of_activity)
+        kept_products, codes_changed = _rewrite_codes(
+            [token for token in products_of_activity if token.upper() not in generic_codes],
+            product_code_map,
+        )
+        products_changed = codes_changed or len(kept_products) != len(products_of_activity)
         if products_changed and not kept_products:
             kept_products = ["ALL"]
         if not banks_changed and not products_changed:
@@ -164,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
     for plan in plans:
         if plan["kind"] == "issuer-rename":
             print(f"  issuer   {plan['old']} → {plan['new']}  （{plan['name']}）")
+        elif plan["kind"] == "product-rename":
+            print(f"  product  {plan['old']} → {plan['new']}")
         elif plan["kind"] == "issuer-drop":
             print(f"  issuer   {plan['old']} 删除并让相关活动变成 ALL（{plan['name']}，实为卡组织）")
         else:
@@ -196,6 +215,25 @@ def main(argv: list[str] | None = None) -> int:
         encoding="utf-8",
     )
 
+    # 目录里有 FK（card_products.issuer_code → issuers.code），改 code 时必须先关外键检查，
+    # 否则「先改 issuer 还是先改 product」都会撞约束。
+    repository._execute("SET FOREIGN_KEY_CHECKS = 0")
+    try:
+        _apply(repository, issuer_map, issuers, products, generic_products, generic_codes, product_code_map, activity_updates)
+    finally:
+        repository._execute("SET FOREIGN_KEY_CHECKS = 1")
+    repository._commit()
+
+    print(f"\n完成。备份：{backup}")
+    remaining = repository._fetch_all(
+        "SELECT code FROM issuers WHERE code LIKE 'bank\\_%' UNION ALL "
+        "SELECT code FROM card_products WHERE code LIKE '%\\_AUTO\\_%'"
+    )
+    print("剩余自动生成 code：", [row["code"] for row in remaining] or "无")
+    return 0
+
+
+def _apply(repository, issuer_map, issuers, products, generic_products, generic_codes, product_code_map, activity_updates):
     # 1) 活动：banks / product_ids
     for update in activity_updates:
         repository._execute(
@@ -206,38 +244,39 @@ def main(argv: list[str] | None = None) -> int:
                 update["id"],
             ),
         )
-    # 2) 卡产品：issuer_code 跟着改；幽灵卡删除（用户持卡也一起删，避免脏引用）
+    # 2) 发卡行先改名（产品要引用新的 code）
+    for old, new in issuer_map.items():
+        if old not in issuers or new is None or new.lower() in issuers:
+            continue
+        repository._execute("UPDATE issuers SET code = %s WHERE code = %s", (new, old))
+
+    # 3) 卡产品：issuer_code / code 跟着改；幽灵卡删除（用户持卡也一起删，避免脏引用）
     for product in products:
         issuer = str(product["issuer_code"] or "").lower()
         new_issuer = issuer_map.get(issuer)
-        if new_issuer and new_issuer != issuer and product["code"].lower() not in generic_codes:
+        if not new_issuer or new_issuer == issuer or product["code"].lower() in generic_codes:
+            continue
+        repository._execute(
+            "UPDATE card_products SET issuer_code = %s WHERE code = %s", (new_issuer, product["code"])
+        )
+        renamed = product_code_map.get(product["code"].upper())
+        if renamed:
             repository._execute(
-                "UPDATE card_products SET issuer_code = %s WHERE code = %s", (new_issuer, product["code"])
+                "UPDATE card_products SET code = %s WHERE code = %s", (renamed, product["code"])
             )
-            if product["issuer_code"].lower() in drop_issuers:
-                pass
+            repository._execute(
+                "UPDATE user_cards SET product_code = %s WHERE product_code = %s", (renamed, product["code"])
+            )
     for product in generic_products:
-        repository._execute("DELETE FROM user_cards WHERE product_code = %s", (product["code"],))
-        repository._execute("DELETE FROM card_products WHERE code = %s", (product["code"],))
-    # 3) 发卡行：改名或删除
+        # 幽灵卡可能刚被上面改过 code，删除时两种 code 都要试
+        codes = {product["code"], product_code_map.get(product["code"].upper(), product["code"])}
+        for code in codes:
+            repository._execute("DELETE FROM user_cards WHERE product_code = %s", (code,))
+            repository._execute("DELETE FROM card_products WHERE code = %s", (code,))
+    # 4) 最后删掉那个「其实是卡组织」的发卡行（可能引用它的是活动 JSON，不是 FK）
     for old, new in issuer_map.items():
-        if old not in issuers:
-            continue
-        if new is None:
+        if new is None and old in issuers:
             repository._execute("DELETE FROM issuers WHERE code = %s", (old,))
-            continue
-        if new.lower() in issuers:
-            continue
-        repository._execute("UPDATE issuers SET code = %s WHERE code = %s", (new, old))
-    repository._commit()
-
-    print(f"\n完成。备份：{backup}")
-    remaining = repository._fetch_all(
-        "SELECT code FROM issuers WHERE code LIKE 'bank\\_%' UNION ALL "
-        "SELECT code FROM card_products WHERE code LIKE '%\\_AUTO\\_%'"
-    )
-    print("剩余自动生成 code：", [row["code"] for row in remaining] or "无")
-    return 0
 
 
 if __name__ == "__main__":

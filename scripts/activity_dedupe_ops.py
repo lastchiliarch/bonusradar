@@ -75,7 +75,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     sub = parser.add_subparsers(dest="command", required=True)
 
     listing = sub.add_parser("list", help="列出疑似重复的活动对")
-    listing.add_argument("--min-similarity", type=float, default=0.4, help="标题相似度下限，默认 0.4")
+    listing.add_argument(
+        "--min-similarity",
+        type=float,
+        default=0.6,
+        help="标题相似度下限，默认 0.6（0.4 会把「同银行同月的不同券」全倒出来）",
+    )
     listing.add_argument("--auto-only", action="store_true", help="只显示可以直接合并的（字段全兼容）")
     listing.add_argument("--json", action="store_true", help="输出 JSON")
 
