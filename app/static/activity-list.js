@@ -17,6 +17,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
 async function handleApplyFilters(event) {
   event.preventDefault();
+  // 改筛选条件必须回到第 1 页：否则会带着旧的 page=2/3 去查只有一页的结果，
+  // 后端返回空列表，页面显示成「没有符合条件的活动」，看起来像搜不到。
+  activityListState.page = 1;
   syncQueryFromForm();
   await loadActivities();
 }
@@ -65,7 +68,15 @@ async function loadActivities() {
     return;
   }
   const items = response.data.items || [];
-  activityListState.total = response.data.total || 0;
+  const total = response.data.total || 0;
+  // 页码超出范围（比如换了筛选条件、或数据变少）：自动回到第 1 页，不要显示空态
+  if (!items.length && total > 0 && activityListState.page > 1) {
+    activityListState.page = 1;
+    syncQueryFromForm();
+    await loadActivities();
+    return;
+  }
+  activityListState.total = total;
   summaryRoot.innerHTML = items.length
     ? `<span class="summary-chip">已上线活动 ${response.data.total} 条</span><span class="summary-chip subtle">当前页 ${response.data.page || activityListState.page}</span>`
     : `<span class="summary-chip subtle">当前没有符合条件的活动</span>`;
