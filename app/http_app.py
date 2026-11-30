@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+import starlette.staticfiles
 from pydantic import BaseModel, Field
 
 from .account_support import EmailDeliveryError
@@ -46,6 +47,20 @@ from .service import (
     VerificationCodeError,
     WebhookVerificationError,
 )
+
+class RevalidatingStaticFiles(StaticFiles):
+    """静态文件一律要求浏览器回源校验（ETag/304）。
+
+    否则改了 js 但浏览器还拿缓存跑旧代码，看起来就像「功能没生效」——这坑踩过一次：
+    活动列表筛选条件改完、页码没重置，修好后线上仍是旧行为，因为在缓存里。
+    """
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["cache-control"] = "no-cache"
+        return response
+
 
 def cookie_secure() -> bool:
     """会话 cookie 是否带 Secure。
@@ -242,7 +257,7 @@ def create_app(
     app.state.resend_webhook_service = resend_webhook_service
     app.state.auth_service = auth_service
     app.state.activity_reloader = activity_reloader
-    app.mount("/static", StaticFiles(directory=static_dir), name="static")
+    app.mount("/static", RevalidatingStaticFiles(directory=static_dir), name="static")
 
     # ------------------------------------------------------------------
     # middleware
