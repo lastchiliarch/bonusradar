@@ -57,10 +57,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"缺少 {wrapper}", file=sys.stderr)
         return 2
 
+    # 首选让 LaunchAgent 直接跑「采集宿主 app」：TCC 的责任进程恒为这个 app，
+    # 只需给它授一次完全磁盘访问权限（参考 WeChatSentimentReader 的做法）。
+    agent_app = Path.home() / "Applications/BonusRadarAgent.app"
+    agent_bin = agent_app / "Contents/MacOS/BonusRadarAgent"
+    if agent_bin.is_file():
+        program = [str(agent_bin)]
+        print(f"采集入口：signed app {agent_app}（TCC 主体=app，不再弹 python 授权）")
+    else:
+        program = [str(wrapper)]
+        print(f"采集入口：shell 包装脚本 {wrapper}（TCC 主体会是 python）")
+
     PLIST.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "Label": LABEL,
-        "ProgramArguments": [str(wrapper)],
+        "ProgramArguments": program,
         "StartInterval": max(300, int(args.interval)),
         # 开机不抢跑：登录后等一轮扫描，避免和摘要任务同时读微信库
         "RunAtLoad": False,
