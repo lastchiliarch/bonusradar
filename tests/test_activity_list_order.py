@@ -63,3 +63,29 @@ class ActivityListOrderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExpireActivitiesTest(unittest.TestCase):
+    """过了 end_time 的活动要自动下线（幂等）。"""
+
+    def setUp(self) -> None:
+        import time
+
+        from app.card_catalog_seed import seed_card_catalog
+
+        self.repo = MemoryRepository()
+        seed_card_catalog(self.repo)
+        now = int(time.time())
+        self.repo.upsert_activity_row(row(1, minutes_ago=10) | {"end_time": now - 3600})  # 已过期
+        self.repo.upsert_activity_row(row(2, minutes_ago=10) | {"end_time": now + 86400})  # 未过期
+        self.now = now
+
+    def test_expired_rows_are_taken_offline(self) -> None:
+        expired = self.repo.expire_activity_rows(self.now)
+        self.assertEqual(1, expired)
+        self.assertEqual(0, int(self.repo.get_activity_row(1, only_online=False)["status"]))
+        self.assertEqual(1, int(self.repo.get_activity_row(2, only_online=False)["status"]))
+
+    def test_expire_is_idempotent(self) -> None:
+        self.assertEqual(1, self.repo.expire_activity_rows(self.now))
+        self.assertEqual(0, self.repo.expire_activity_rows(self.now))

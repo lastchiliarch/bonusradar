@@ -76,6 +76,11 @@ class ActivityRepository(ABC):
         raise NotImplementedError
 
     @abstractmethod
+    def expire_activity_rows(self, now_ts: int) -> int:
+        """把已经过了 end_time 还在线的活动下线（返回受影响行数，幂等）。"""
+        raise NotImplementedError
+
+    @abstractmethod
     def delete_activity_row(self, activity_id: int) -> bool:
         """物理删除一条活动（运维合并重复时用）。返回是否删到了行。"""
         raise NotImplementedError

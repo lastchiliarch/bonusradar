@@ -131,6 +131,20 @@ class MemoryRepository(
     def load_activity_rows(self) -> list[dict[str, Any]]:
         return list(self.activity_rows.values())
 
+    def expire_activity_rows(self, now_ts: int) -> int:
+        expired = 0
+        for row in self.activity_rows.values():
+            if int(row.get("status", 1)) != 1:
+                continue
+            try:
+                end = int(row.get("end_time") or 0)
+            except (TypeError, ValueError):
+                continue
+            if end and end < int(now_ts):
+                row["status"] = 0
+                expired += 1
+        return expired
+
     def delete_activity_row(self, activity_id: int) -> bool:
         return self.activity_rows.pop(int(activity_id), None) is not None
 

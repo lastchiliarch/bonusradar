@@ -113,12 +113,26 @@ def main() -> None:
     if args.command == "dispatch-pushes":
         services = build_services(repository)
 
+        def expire_finished() -> int:
+            """过了 end_time 的活动自动下线：列表/匹配/推送都不该再出现。"""
+
+            import time
+
+            try:
+                expired = repository.expire_activity_rows(int(time.time()))
+            except Exception:  # noqa: BLE001 - 下线失败不该拖垮推送
+                print("expire failed", flush=True)
+                return 0
+            return expired
+
         def dispatch_once() -> None:
+            expired = expire_finished()
             result = services["user_card_service"].dispatch_index_push_notifications(
                 activity_id=args.activity_id, user_id=args.user_id
             )
             print(
-                f"dispatched={result.dispatched} skipped={result.skipped} failed={result.failed}",
+                f"dispatched={result.dispatched} skipped={result.skipped} failed={result.failed}"
+                f" expired={expired}",
                 flush=True,
             )
 

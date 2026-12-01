@@ -374,6 +374,15 @@ class MySQLRepository(
     def load_activity_rows(self) -> list[dict[str, Any]]:
         return self._fetch_all("SELECT * FROM activity ORDER BY id")
 
+    def expire_activity_rows(self, now_ts: int) -> int:
+        expired = self._execute_rowcount(
+            "UPDATE activity SET status = 0, updated_at = NOW(3) "
+            "WHERE status = 1 AND end_time < %s",
+            (int(now_ts),),
+        )
+        self._commit()
+        return int(expired)
+
     def delete_activity_row(self, activity_id: int) -> bool:
         deleted = self._execute_rowcount("DELETE FROM activity WHERE id = %s", (int(activity_id),))
         self._commit()
