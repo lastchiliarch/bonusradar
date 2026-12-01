@@ -24,7 +24,7 @@ def fake_reader(group: str, messages=None):
             {
                 "sort_seq": 1,
                 "server_id": f"{group}-m1",
-                "time": "2026-11-25T10:00:00+08:00",
+                "time": "2027-01-25T10:00:00+08:00",
                 "sender_name": "卡友A",
                 "text": "建行满1000减50，到11月30日",
             }
@@ -47,8 +47,8 @@ FAKE_LLM = json.dumps(
                 "discount_amount": 50,
                 "frequency": "once",
                 "max_times": 1,
-                "start_time": "2026-11-20T00:00:00+08:00",
-                "end_time": "2026-11-30T23:59:59+08:00",
+                "start_time": "2027-01-20T00:00:00+08:00",
+                "end_time": "2027-01-30T23:59:59+08:00",
                 "source_message_ids": ["m1"],
                 "evidence": "建行满1000减50",
             }
@@ -165,8 +165,8 @@ class WechatActivityPipelineTest(unittest.TestCase):
             {
                 "sort_seq": 1,
                 "server_id": "m1",
-                "timestamp": pipeline.to_unix("2026-11-19T14:00:00+08:00", "Asia/Shanghai"),
-                "time": "2026-11-19T14:00:00+08:00",
+                "timestamp": pipeline.to_unix("2027-01-19T14:00:00+08:00", "Asia/Shanghai"),
+                "time": "2027-01-19T14:00:00+08:00",
                 "sender_name": "卡友A",
                 "text": "中行满30减10，被扫就减",
             }
@@ -196,10 +196,11 @@ class WechatActivityPipelineTest(unittest.TestCase):
         self.assertEqual(1, len(rows))
         for row in rows:
             self.assertEqual(
-                pipeline.to_unix("2026-11-19T00:00:00+08:00", "Asia/Shanghai"), int(row["start_time"])
+                pipeline.to_unix("2027-01-19T00:00:00+08:00", "Asia/Shanghai"), int(row["start_time"])
             )
             self.assertEqual(
-                pipeline.to_unix("2026-11-30T23:59:59+08:00", "Asia/Shanghai"), int(row["end_time"])
+                # 1 月有 31 天：兜底的「月底」是 01-31 23:59:59
+                pipeline.to_unix("2027-01-31T23:59:59+08:00", "Asia/Shanghai"), int(row["end_time"])
             )
             raw = row["raw_json"]
             raw = json.loads(raw) if isinstance(raw, str) else raw
@@ -215,7 +216,7 @@ class WechatActivityPipelineTest(unittest.TestCase):
             raw = json.loads(raw) if isinstance(raw, str) else raw
             self.assertNotIn("time_inferred", raw)
             self.assertEqual(
-                pipeline.to_unix("2026-11-20T00:00:00+08:00", "Asia/Shanghai"), int(row["start_time"])
+                pipeline.to_unix("2027-01-20T00:00:00+08:00", "Asia/Shanghai"), int(row["start_time"])
             )
 
     def test_region_codes_are_normalized(self) -> None:
@@ -228,8 +229,8 @@ class WechatActivityPipelineTest(unittest.TestCase):
                         "countries": ["CN"],
                         "issue_regions": ["3100"],
                         "merchant_regions": ["310000"],
-                        "start_time": "2026-11-11T00:00:00+08:00",
-                        "end_time": "2026-11-30T23:59:59+08:00",
+                        "start_time": "2027-01-11T00:00:00+08:00",
+                        "end_time": "2027-01-30T23:59:59+08:00",
                         "source_message_ids": ["m1"],
                     }
                 ]
@@ -250,7 +251,7 @@ class WechatActivityPipelineTest(unittest.TestCase):
 
     def test_to_unix_and_message_lines(self) -> None:
         self.assertEqual(
-            1795068000, pipeline.to_unix("2026-11-19T14:00:00+08:00", "Asia/Shanghai")
+            1800338400, pipeline.to_unix("2027-01-19T14:00:00+08:00", "Asia/Shanghai")
         )
         lines = pipeline.message_lines(fake_reader("群一")["messages"])
         self.assertIn("卡友A", lines[0][1])
@@ -270,8 +271,8 @@ class WechatActivityPipelineTest(unittest.TestCase):
                         "merchant_regions": ["ALL"],
                         "threshold_amount": 1000,
                         "discount_amount": 50,
-                        "start_time": "2026-11-20T00:00:00+08:00",
-                        "end_time": "2026-11-30T00:00:00+08:00",
+                        "start_time": "2027-01-20T00:00:00+08:00",
+                        "end_time": "2027-01-30T00:00:00+08:00",
                         "source_message_ids": ["m1"],
                     }
                 ]
@@ -301,8 +302,8 @@ class WechatActivityPipelineTest(unittest.TestCase):
                         "min_level_weight": 30,
                         "threshold_amount": 1000,
                         "discount_amount": 80,
-                        "start_time": "2026-11-20T00:00:00+08:00",
-                        "end_time": "2026-11-30T00:00:00+08:00",
+                        "start_time": "2027-01-20T00:00:00+08:00",
+                        "end_time": "2027-01-30T00:00:00+08:00",
                         "source_message_ids": ["m1"],
                     }
                 ]
@@ -342,8 +343,8 @@ class WechatActivityPipelineTest(unittest.TestCase):
                         "regions": ["ALL"],
                         "issue_regions": ["ALL"],
                         "merchant_regions": ["ALL"],
-                        "start_time": "2026-11-20T00:00:00+08:00",
-                        "end_time": "2026-11-30T00:00:00+08:00",
+                        "start_time": "2027-01-20T00:00:00+08:00",
+                        "end_time": "2027-01-30T00:00:00+08:00",
                         "source_message_ids": ["m1"],
                     }
                 ]
@@ -371,8 +372,8 @@ class WechatActivityPipelineTest(unittest.TestCase):
                         "banks": ["建行"],
                         "product_ids": ["建行大山白"],
                         "countries": ["CN"],
-                        "start_time": "2026-11-20T00:00:00+08:00",
-                        "end_time": "2026-11-30T00:00:00+08:00",
+                        "start_time": "2027-01-20T00:00:00+08:00",
+                        "end_time": "2027-01-30T00:00:00+08:00",
                         "source_message_ids": ["m1"],
                     }
                 ]
@@ -396,8 +397,8 @@ class WechatActivityPipelineTest(unittest.TestCase):
             "banks": ["ALL"],
             "product_ids": ["万事达世界之际"],
             "countries": ["CN"],
-            "start_time": "2026-11-30T00:00:00+08:00",
-            "end_time": "2026-11-30T23:59:59+08:00",
+            "start_time": "2027-01-30T00:00:00+08:00",
+            "end_time": "2027-01-30T23:59:59+08:00",
             # 来源消息 id 必须与已有活动不同，否则会先被 source_ref 当成同一条
             "source_message_ids": ["m2"],
         }
@@ -417,8 +418,8 @@ class WechatActivityPipelineTest(unittest.TestCase):
                 "id": 1,
                 "group_id": "evil",
                 "title": "活动",
-                "start_time": "2026-11-20T00:00:00+08:00",
-                "end_time": "2026-11-30T00:00:00+08:00",
+                "start_time": "2027-01-20T00:00:00+08:00",
+                "end_time": "2027-01-30T00:00:00+08:00",
                 "source_message_ids": ["m1"],
             },
             group="群一",
@@ -511,8 +512,8 @@ class CardLevelTokenTest(unittest.TestCase):
                 "product_ids": ["Visa Infinite", "Visa Platinum"],
                 "networks": ["ALL"],
                 "countries": ["CN"],
-                "start_time": 1793462400,
-                "end_time": 1796313599,
+                "start_time": 1798732800,
+                "end_time": 1801411199,
                 # 真实场景里这条来自一条活动推送，正文里有入口
                 "raw_json": {"source_group": "群一", "evidence": "在指定 App 内发消息即可免费领取一年旅行 eSIM"},
             }
@@ -538,8 +539,8 @@ class CardLevelTokenTest(unittest.TestCase):
                 "banks": ["ALL"],
                 "product_ids": ["某种不存在的联名卡"],
                 "countries": ["CN"],
-                "start_time": 1793462400,
-                "end_time": 1796313599,
+                "start_time": 1798732800,
+                "end_time": 1801411199,
                 "raw_json": {"source_group": "群一"},
             }
         ]
@@ -570,8 +571,8 @@ class VagueActivityGuardTest(unittest.TestCase):
             "countries": ["CN"],
             "threshold_amount": 20000,
             "discount_amount": 30,
-            "start_time": 1793462400,
-            "end_time": 1796313599,
+            "start_time": 1798732800,
+            "end_time": 1801411199,
             "raw_json": {"source_group": "群一", "evidence": "农行APP报名后消费满2万返30"},
         }
         row.update(overrides)
@@ -610,3 +611,73 @@ class VagueActivityGuardTest(unittest.TestCase):
     def test_bank_activity_with_entry_is_kept(self) -> None:
         planned, _ = self.plan()
         self.assertEqual([], planned["skipped"])
+
+
+class ExpiredAndBootstrapTest(unittest.TestCase):
+    """已结束的活动不入池；首次接入只取最近 N 天。"""
+
+    def setUp(self) -> None:
+        from app.card_catalog_seed import seed_card_catalog
+        from app.memory_repository import MemoryRepository
+
+        self.repo = MemoryRepository()
+        seed_card_catalog(self.repo)
+
+    def test_expired_activity_is_skipped(self) -> None:
+        from scripts import wechat_activity_ingest as pipeline
+
+        row = {
+            "id": 1,
+            "title": "农行云游神州送好礼",
+            "banks": ["ABC"],
+            "product_ids": ["ALL"],
+            "networks": ["ALL"],
+            "merchants": ["ALL"],
+            "countries": ["CN"],
+            "threshold_amount": 0,
+            "discount_amount": 0,
+            "start_time": 1790812800,  # 2026-10-01
+            "end_time": 1793491199,  # 2026-10-31
+            "raw_json": {"source_group": "群一", "evidence": "农行云游神州送好礼，APP报名"},
+        }
+        planned = pipeline.plan_catalog([dict(row)], self.repo)
+        self.assertEqual(1, len(planned["skipped"]))
+        self.assertEqual("expired", planned["skipped"][0]["reason"])
+
+    def test_future_activity_is_kept(self) -> None:
+        from scripts import wechat_activity_ingest as pipeline
+
+        row = {
+            "id": 1,
+            "title": "农行2027年开门红满1万返50",
+            "banks": ["ABC"],
+            "product_ids": ["ALL"],
+            "networks": ["ALL"],
+            "merchants": ["ALL"],
+            "countries": ["CN"],
+            "threshold_amount": 10000,
+            "discount_amount": 50,
+            "start_time": 1800000000,
+            "end_time": 1802591999,
+            "raw_json": {"source_group": "群一", "evidence": "农行APP报名，满1万返50"},
+        }
+        planned = pipeline.plan_catalog([dict(row)], self.repo)
+        self.assertEqual([], planned["skipped"])
+
+    def test_bootstrap_drops_old_history(self) -> None:
+        from unittest import mock
+
+        import time as _time
+
+        from scripts import wechat_activity_ingest as pipeline
+
+        now = int(_time.time())
+        messages = [
+            {"server_id": "old", "sort_seq": 1, "timestamp": now - 40 * 86400, "content": "十月的旧活动"},
+            {"server_id": "new", "sort_seq": 2, "timestamp": now - 3600, "content": "今天的新活动"},
+        ]
+        args = pipeline.parse_args(["--group", "群一", "--latest", "300", "--bootstrap-days", "2"])
+        with mock.patch.object(pipeline, "read_messages", return_value={"messages": messages}):
+            work = pipeline.prepare_group(args, "群一", None, use_watermark=True)
+        self.assertEqual(["new"], [m["server_id"] for m in work["messages"]])
+        self.assertEqual(1, work["history_dropped"])

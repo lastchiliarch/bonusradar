@@ -100,6 +100,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--no-watermark", action="store_true", help="不使用水位，每次按 since/latest 拉取")
     parser.add_argument("--context-messages", type=int, default=10, help="回扫多少条历史消息作为上下文")
     parser.add_argument(
+        "--bootstrap-days",
+        type=int,
+        default=int(os.getenv("WECHAT_ACTIVITY_BOOTSTRAP_DAYS", "2")),
+        help="首次接入某群（没有水位）时只看最近 N 天，避免把历史过期活动灌进池子",
+    )
+    parser.add_argument(
         "--dump-rows",
         action="store_true",
         help="把对齐后的活动行（判重用的字段）写进报告，排查误合并/漏合并时用",
@@ -401,8 +407,24 @@ def prepare_group(
         messages = _dedupe_messages([*context, *new])
         return {"group": group, "messages": messages, "new": new, "last": new[-1]}
 
+    # 首次接入（没有水位）：不只按条数取，还要按天卡住。
+    # 线报群 300 条可能横跨两个月，全抽出来会把一堆过期活动灌进池子。
     messages = read_messages(args, group, latest=args.latest or 200).get("messages") or []
-    return {"group": group, "messages": messages, "new": messages, "last": messages[-1] if messages else None}
+    cutoff = int(datetime.now(timezone.utc).timestamp()) - int(args.bootstrap_days) * 86400
+    recent = [item for item in messages if int(item.get("timestamp") or 0) >= cutoff]
+    dropped = len(messages) - len(recent)
+    if dropped:
+        print(
+            f"[{group}] 首次接入只取最近 {args.bootstrap_days} 天：丢弃 {dropped} 条更早的历史消息",
+            file=sys.stderr,
+        )
+    return {
+        "group": group,
+        "messages": recent,
+        "new": recent,
+        "last": recent[-1] if recent else None,
+        "history_dropped": dropped,
+    }
 
 
 def message_lines(messages: list[dict[str, Any]]) -> list[tuple[int, str]]:
@@ -719,6 +741,7 @@ def normalize_regions(row: dict[str, Any]) -> list[dict[str, Any]]:
 
     notes: list[dict[str, Any]] = []
     skipped_vague: list[dict[str, Any]] = []
+    skipped_expired: list[dict[str, Any]] = []
     for field in REGION_FIELDS:
         raw = row.get(field)
         if not isinstance(raw, (list, tuple)) or not raw:
@@ -888,6 +911,7 @@ def plan_catalog(
     ambiguous: list[dict[str, Any]] = []
     notes: list[dict[str, Any]] = []
     skipped_vague: list[dict[str, Any]] = []
+    skipped_expired: list[dict[str, Any]] = []
 
     for row in rows:
         notes.extend(normalize_regions(row))
@@ -1046,9 +1070,26 @@ def plan_catalog(
                 }
             )
 
-    # 目录对齐之后再判「模糊」：此时 banks/product_ids 已经是解析后的 code
+    # 目录对齐之后再判：先剔除「已经结束」的，再判模糊
+    now_ts = int(datetime.now(timezone.utc).timestamp())
     for row in rows:
         if row.get("_blocked") or row.get("_skip"):
+            continue
+        try:
+            end_ts = int(row.get("end_time") or 0)
+        except (TypeError, ValueError):
+            end_ts = 0
+        if end_ts and end_ts < now_ts:
+            row["_skip"] = True
+            raw = row.get("raw_json") if isinstance(row.get("raw_json"), dict) else {}
+            skipped_expired.append(
+                {
+                    "title": row.get("title"),
+                    "reason": "expired",
+                    "source_group": raw.get("source_group"),
+                    "end_time": end_ts,
+                }
+            )
             continue
         vague = activity_is_vague(row)
         if vague is None:
@@ -1070,7 +1111,7 @@ def plan_catalog(
         "invalid": invalid,
         "ambiguous": ambiguous,
         "notes": notes,
-        "skipped": [*skipped_vague, *skipped],
+        "skipped": [*skipped_expired, *skipped_vague, *skipped],
     }
 
 
